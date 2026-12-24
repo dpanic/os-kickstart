@@ -12,5 +12,61 @@
     "os": "all",
     "sudo": "linux",
     "installed": { "cmd": "ncdu" }
+  },
+  {
+    "id": "terminal-zoxide",
+    "order": 231,
+    "script": "terminal/install.sh",
+    "component": "zoxide",
+    "label": "zoxide",
+    "description": "jump to a folder",
+    "readme": "A `cd` that learns your folders: `z name` goes to one you were in before; needs zsh",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "zoxide" }
+  },
+  {
+    "id": "terminal-eza",
+    "order": 232,
+    "script": "terminal/install.sh",
+    "component": "eza",
+    "label": "eza",
+    "description": "more colorful ls",
+    "readme": "A more colorful `ls`",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "eza" }
+  },
+  {
+    "id": "terminal-bat",
+    "order": 233,
+    "script": "terminal/install.sh",
+    "component": "bat",
+    "label": "bat",
+    "description": "cat with colors",
+    "readme": "A `cat` with colors and line numbers",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "bat" }
+  },
+  {
+    "id": "terminal-btop",
+    "order": 234,
+    "script": "terminal/install.sh",
+    "component": "btop",
+    "label": "btop",
+    "description": "system monitor",
+    "readme": "Shows what uses the processor, memory, disks and network",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "btop" }
   }
 ]

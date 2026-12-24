@@ -40,6 +40,10 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | git config | `shell-git` | LFS, GitHub over SSH when your key works, a configuration template |
 | byobu + tmux | `shell-byobu` | A terminal multiplexer with mouse support *(Linux)* |
 | ncdu | `terminal-ncdu` | A viewer of what fills the disk |
+| zoxide | `terminal-zoxide` | A `cd` that learns your folders: `z name` goes to one you were in before; needs zsh |
+| eza | `terminal-eza` | A more colorful `ls` |
+| bat | `terminal-bat` | A `cat` with colors and line numbers |
+| btop | `terminal-btop` | Shows what uses the processor, memory, disks and network |
 | Yazi | `yazi` | A terminal file manager |
 | Docker | `docker` | Engine, Compose, BuildX and a daemon configuration |
 | Go | `go` | The latest version from go.dev |
