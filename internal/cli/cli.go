@@ -22,6 +22,7 @@ const help = `kickstart sets up this machine, and undoes it.
   kickstart run <item...>         install the items
   kickstart update <item...>      bring them to the newest version
   kickstart uninstall <item...>   take them back
+  kickstart export                a profile with what is on this machine
   kickstart --version
   kickstart help
 
@@ -98,7 +99,7 @@ func (c Config) dispatch(args []string) (int, error) {
 		fmt.Fprintf(c.Out, "kickstart %s (%s)\n", c.Engine.Version, c.Commit)
 		return 0, nil
 	}
-	commands := []string{"list", "status", "run", "update", "uninstall"}
+	commands := []string{"list", "status", "run", "update", "uninstall", "export"}
 	if !slices.Contains(commands, name) {
 		return 0, usagef("unknown command %q%s", name, didYouMean(name, append(commands, "help")))
 	}
@@ -119,6 +120,12 @@ func (c Config) dispatch(args []string) (int, error) {
 		return 0, c.list(opt)
 	case "status":
 		return 0, c.status(context.Background(), opt)
+	case "export":
+		if len(opt.ids) > 0 {
+			return 0, usagef("export takes no items, it finds them itself")
+		}
+		c.export(context.Background())
+		return 0, nil
 	case "update":
 		return c.act(engine.Update, opt)
 	case "uninstall":
@@ -132,9 +139,11 @@ func parse(name string, args []string) (options, error) {
 	var opt options
 	set := flag.NewFlagSet(name, flag.ContinueOnError)
 	set.SetOutput(io.Discard)
-	if name == "list" || name == "status" {
+	switch name {
+	case "export":
+	case "list", "status":
 		set.BoolVar(&opt.json, "json", false, "")
-	} else {
+	default:
 		set.BoolVar(&opt.yes, "yes", false, "")
 		set.BoolVar(&opt.dryRun, "dry-run", false, "")
 		set.StringVar(&opt.profile, "profile", "", "")

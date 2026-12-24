@@ -47,6 +47,12 @@ for s in json.load(sys.stdin):
 echo "--- the same profile again changes nothing"
 snapshot once; ok kick run --profile laptop.txt --yes; lacks "[INSTALL]"; snapshot twice; same once twice "$NOTES|/\\.git/|/share/kickstart/"
 
+echo "--- export finds the items and the name again, and run takes the file"
+kick export >/tmp/export.txt || fail "export"; cat /tmp/export.txt
+for id in $IDS; do grep -qx "$id" /tmp/export.txt || fail "export lacks $id"; done
+grep -qx "git.name = Ada Lovelace" /tmp/export.txt && grep -qx "git.email = ada@example.com" /tmp/export.txt || fail "export lacks the git name"
+ok kick run --profile /tmp/export.txt --dry-run; has "(shell-fzf)"
+
 echo "--- uninstall one, the others stay; then all, and the machine is as before"
 ok kick uninstall shell-syntax-hl --yes
 P=/home/dev/.oh-my-zsh/custom/plugins; [[ ! -e $P/zsh-syntax-highlighting && -d $P/zsh-autosuggestions ]] || fail "the wrong plugin went"
