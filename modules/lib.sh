@@ -130,6 +130,12 @@ open_record() {
     if [[ "$UPDATE" == true && ! -f "$RECORD" ]]; then RECORD=""; fi
 }
 
+# open_new_record ID: for items that v1.12.0 did not have, so there is no older uninstall to spare.
+open_new_record() {
+    local UPDATE=false
+    open_record "$1"
+}
+
 has_record() { [[ -n "$RECORD" && -f "$RECORD" ]]; }
 
 # close_record: after the last change. An empty record says that everything was here before.
@@ -522,6 +528,72 @@ undo_gsetting() {
     done
 }
 
+# ── The user's shell files ────────────────────────────────────────────────────
+ZSHRC_TEMPLATE="$(dirname "${BASH_SOURCE[0]}")/shell/zshrc.template"
+# Templates of earlier releases, so that they are not taken for the user's own file.
+ZSHRC_REFS=(
+    "$ZSHRC_TEMPLATE"
+    40798b2c5f97c92832d5ac2f5741e8bbc1a6eb685f1fdcced7c0437be91c33ff
+    50e72d3b5db55ce39ba7c47d7175ea57ed63053766c3352c96fc7aeafc32b1fd
+    706ab7ac21edac2a795b19894d1f9860ed1abc166a7716ee861bace65a104f48
+)
+# The lines that fzf and zoxide add to a ~/.zshrc that lacks them; the template has them too.
+FZF_LINE='[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh'
+ZOXIDE_LINE='if command -v zoxide >/dev/null; then eval "$(zoxide init zsh)"; fi'
+
+# edit_rc FILE PERL: writes into the file, it may be a link into the user's dotfiles.
+edit_rc() {
+    local new
+    [[ -f "$1" ]] || return 0
+    new="$(mktemp)"
+    perl -0pe "$2" "$1" >"$new"
+    if ! cmp -s "$1" "$new"; then rewrite "$1" "$new"; fi
+    rm -f "$new"
+}
+
+# rc_line FILE TEXT: adds it to the file a new shell reads.
+rc_line() {
+    if [[ ! -e "$1" ]]; then
+        : >"$WORK/empty"
+        put_file "$WORK/empty" "$1" 644
+    fi
+    add_line "$1" "$2"
+}
+
+# keep_edited FILE: with changes of the user's it stays in its place, a shell or git needs it there.
+keep_edited() { if [[ -f "$1" ]] && ! is_noted "$1"; then KEEP+=("$1"); fi; }
+
+# guard_zshrc PERL: edit_rc for ~/.zshrc on uninstall, with one dated copy and a word about it.
+ZSHRC_COPY=""
+ZSHRC_OURS=false
+guard_zshrc() {
+    local before
+    [[ -f "$HOME/.zshrc" ]] || return 0
+    before="$(file_sha256 "$HOME/.zshrc")"
+    if [[ -z "$ZSHRC_COPY" ]]; then
+        ZSHRC_COPY="$(dated_name "$HOME/.zshrc")"
+        cp -p "$HOME/.zshrc" "$ZSHRC_COPY"
+        if is_ours "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then ZSHRC_OURS=true; fi
+        # Only a template: a file with nothing but fzf's line is kickstart's too, and has to stay that.
+        if is_one_of "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then
+            edit_ours "$HOME/.zshrc" cp "$ZSHRC_TEMPLATE" "$HOME/.zshrc"
+        fi
+    fi
+    edit_rc "$HOME/.zshrc" "$1"
+    if [[ "$(file_sha256 "$HOME/.zshrc")" != "$before" ]]; then
+        echo "  ~/.zshrc no longer needs it"
+    fi
+}
+# Copies that turned out to be the same, or kickstart's own file, are not kept.
+finish_zshrc() {
+    [[ -n "$ZSHRC_COPY" ]] || return 0
+    if [[ "$ZSHRC_OURS" == true ]] || cmp -s "$ZSHRC_COPY" "$HOME/.zshrc"; then
+        rm -f "$ZSHRC_COPY"
+    else
+        echo "  your ~/.zshrc before this: $ZSHRC_COPY"
+    fi
+}
+
 # keep_template SOURCE [NAME]: prints a path that is still there after the menu has closed.
 keep_template() {
     local to
@@ -717,6 +789,13 @@ pkg_upgrade() {
     fi
 }
 
+# from_packages NAME [--cask]: the package manager has it, so it can update it.
+from_packages() {
+    local name="$1"
+    shift
+    if is_macos; then brew list "$@" "$name" &>/dev/null; else apt_installed "$name"; fi
+}
+
 # apt_remove PACKAGE...: removes the installed ones and says so when apt fails.
 apt_remove() {
     local p installed=()
@@ -837,6 +916,9 @@ signing_key() {
     fi
     if [[ "$file" == "$WORK"/* ]]; then mv "$WORK/keyring" "$file"; else put_file "$WORK/keyring" "$file" 644; fi
 }
+
+# apt_source URL SUITE KEYRING ARCH: one of apt's own files, for packages signed by that key.
+apt_source() { printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' "$1" "$2" "$4" "$3"; }
 
 # checkout_tag OWNER/REPO TAG DIR: a clone at a release. git checks what it gets by its hashes.
 checkout_tag() {

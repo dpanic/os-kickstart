@@ -1,0 +1,68 @@
+[
+  {
+    "id": "dev-vscode",
+    "order": 271,
+    "script": "dev/install.sh",
+    "component": "vscode",
+    "label": "Visual Studio Code",
+    "description": "code editor",
+    "readme": "The code editor, from the Microsoft repository",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "code" },
+    "update": {
+      "command": ["code", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:microsoft/vscode"
+    }
+  },
+  {
+    "id": "dev-cursor",
+    "order": 272,
+    "script": "dev/install.sh",
+    "component": "cursor",
+    "label": "Cursor",
+    "description": "code editor with AI",
+    "readme": "A code editor with an AI assistant, from the Cursor repository; it now calls itself Grok Build",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "cursor" }
+  },
+  {
+    "id": "dev-gh",
+    "order": 273,
+    "script": "dev/install.sh",
+    "component": "gh",
+    "label": "GitHub CLI",
+    "description": "gh",
+    "readme": "GitHub in the terminal, from the GitHub repository",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "gh" },
+    "update": {
+      "command": ["gh", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:cli/cli"
+    }
+  },
+  {
+    "id": "dev-claude-code",
+    "order": 274,
+    "script": "dev/install.sh",
+    "component": "claude-code",
+    "label": "Claude Code",
+    "description": "AI assistant for code",
+    "readme": "An AI assistant for code in the terminal, from the Anthropic repository",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "claude" }
+  }
+]

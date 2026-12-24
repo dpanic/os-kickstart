@@ -46,9 +46,6 @@ BRAVE_REPO=/etc/apt/sources.list.d/brave-browser-release.sources
 SIGNAL_KEY=/usr/share/keyrings/signal-desktop-keyring.gpg
 SIGNAL_REPO=/etc/apt/sources.list.d/signal-desktop.sources
 
-# apt_source URL SUITE KEYRING ARCH: one of apt's own files, for packages signed by that key.
-apt_source() { printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' "$1" "$2" "$4" "$3"; }
-
 # The package brings its own apt source, so this one is only for the first download, in $WORK:
 # Google lists no checksum on its download page, but signs its repository.
 download_chrome() {

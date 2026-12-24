@@ -2,7 +2,7 @@
 # shellcheck disable=SC2088  # "~" in messages is meant for the reader
 set -euo pipefail
 
-# Install shell tooling: zsh, oh-my-zsh, fzf, starship, direnv, plugins, nvm, fnm, byobu, git
+# Install shell tooling: zsh, oh-my-zsh, fzf, starship, its font, direnv, plugins, nvm, fnm, byobu, git
 # Author: Dusan Panic <dpanic@gmail.com>
 # Replicates a full zsh dev environment from scratch
 # Safe to re-run -- idempotent (skips already-installed components)
@@ -16,7 +16,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$REPO_DIR/lib.sh"
 
-ALL_COMPONENTS=(zsh fzf starship direnv plugins nvm fnm byobu git)
+ALL_COMPONENTS=(zsh fzf starship font direnv plugins nvm fnm byobu git)
 parse_update_flag "$@"
 COMPONENTS=(${_CLEAN_ARGS[@]+"${_CLEAN_ARGS[@]}"})
 if [[ ${#COMPONENTS[@]} -eq 0 ]]; then
@@ -38,12 +38,6 @@ count_steps() {
 TOTAL=$(count_steps)
 next() { STEP=$((STEP + 1)); echo "[$STEP/$TOTAL] $1..."; }
 
-# Templates of earlier releases, so that they are not taken for the user's own file.
-ZSHRC_REFS=(
-    "$SCRIPT_DIR/zshrc.template"
-    40798b2c5f97c92832d5ac2f5741e8bbc1a6eb685f1fdcced7c0437be91c33ff
-    50e72d3b5db55ce39ba7c47d7175ea57ed63053766c3352c96fc7aeafc32b1fd
-)
 OMZ="$HOME/.oh-my-zsh"
 ZSH_CUSTOM="${ZSH_CUSTOM:-$OMZ/custom}"
 # The two plugins are two items of the program with the same component.
@@ -53,9 +47,10 @@ case "${KICKSTART_ID:-}" in
     shell-syntax-hl) PLUGINS=(zsh-syntax-highlighting) ;;
 esac
 plugin_id() { if [[ "$1" == zsh-autosuggestions ]]; then echo shell-autosuggestions; else echo shell-syntax-hl; fi; }
+FONT="JetBrainsMono Nerd Font"
+FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/JetBrainsMonoNerdFont"
 BYOBU_DIR="$HOME/.byobu"
 BYOBU_CONFIGS=(".tmux.conf" ".ctrl-a-workaround" "backend" "color.tmux" "datetime.tmux" "keybindings" "keybindings.tmux" "status")
-FZF_LINE='[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh'
 # On PATH only through the rc file, so this script would not see an installed fnm.
 FNM_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/fnm"
 PATH="$PATH:$HOME/.fnm:$FNM_HOME"
@@ -82,27 +77,6 @@ rc_file() {
     esac
 }
 
-# edit_rc FILE PERL: writes into the file, it may be a link into the user's dotfiles.
-edit_rc() {
-    local new
-    [[ -f "$1" ]] || return 0
-    new="$(mktemp)"
-    perl -0pe "$2" "$1" >"$new"
-    if ! cmp -s "$1" "$new"; then rewrite "$1" "$new"; fi
-    rm -f "$new"
-}
-
-# rc_line TEXT [FILE]: adds it to the file a new shell reads.
-rc_line() {
-    local rc="${2:-}"
-    if [[ -z "$rc" ]]; then rc="$(rc_file)"; fi
-    if [[ ! -e "$rc" ]]; then
-        : >"$WORK/empty"
-        put_file "$WORK/empty" "$rc" 644
-    fi
-    add_line "$rc" "$1"
-}
-
 # git_set KEY VALUE: in ~/.gitconfig, with the earlier value in the record when the file is the user's.
 git_set() {
     local old
@@ -119,8 +93,7 @@ set_login_shell() {
     sudo -n chsh -s "$1" "$(id -un)" 2>/dev/null || { [[ -t 0 ]] && chsh -s "$1"; }
 }
 
-# keep_edited FILE: with changes of the user's it stays in its place, a shell or git needs it there.
-keep_edited() { if [[ -f "$1" ]] && ! is_noted "$1"; then KEEP+=("$1"); fi; }
+# Lines of nvm, fnm and fzf are in these.
 keep_edited_rc() { keep_edited "$HOME/.zshrc"; keep_edited "$HOME/.bashrc"; }
 
 undo_setting() {
@@ -148,37 +121,6 @@ undo_setting() {
             echo "  login shell: $2" ;;
         *) error "unknown setting $1 in $RECORD"; return 1 ;;
     esac
-}
-
-# guard_zshrc PERL: the same for ~/.zshrc on uninstall, with one dated copy and a word about it.
-ZSHRC_COPY=""
-ZSHRC_OURS=false
-guard_zshrc() {
-    local before
-    [[ -f "$HOME/.zshrc" ]] || return 0
-    before="$(file_sha256 "$HOME/.zshrc")"
-    if [[ -z "$ZSHRC_COPY" ]]; then
-        ZSHRC_COPY="$(dated_name "$HOME/.zshrc")"
-        cp -p "$HOME/.zshrc" "$ZSHRC_COPY"
-        if is_ours "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then ZSHRC_OURS=true; fi
-        # Only a template: a file with nothing but fzf's line is kickstart's too, and has to stay that.
-        if is_one_of "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then
-            edit_ours "$HOME/.zshrc" cp "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc"
-        fi
-    fi
-    edit_rc "$HOME/.zshrc" "$1"
-    if [[ "$(file_sha256 "$HOME/.zshrc")" != "$before" ]]; then
-        echo "  ~/.zshrc no longer needs it"
-    fi
-}
-# Copies that turned out to be the same, or kickstart's own file, are not kept.
-finish_zshrc() {
-    [[ -n "$ZSHRC_COPY" ]] || return 0
-    if [[ "$ZSHRC_OURS" == true ]] || cmp -s "$ZSHRC_COPY" "$HOME/.zshrc"; then
-        rm -f "$ZSHRC_COPY"
-    else
-        echo "  your ~/.zshrc before this: $ZSHRC_COPY"
-    fi
 }
 
 TITLE="Setup"
@@ -284,6 +226,19 @@ if [[ "$UNINSTALL" == true ]]; then
             if [[ -f "$HOME/.config/starship.toml" ]]; then remove_ours "$HOME/.config/starship.toml" "$SCRIPT_DIR/starship.toml"; fi
         fi
         command -v starship &>/dev/null || guard_zshrc 's/^eval "\$\(starship init zsh\)"/command -v starship >\/dev\/null && $&/m'
+    fi
+
+    if want "font"; then
+        echo "[REMOVE] $FONT..."
+        open_record font-nerd
+        if has_record; then
+            drop_tree "$FONT_DIR"
+            # While fc-cache is still there; programs keep a list of the fonts.
+            if is_linux && command -v fc-cache &>/dev/null; then fc-cache || true; fi
+            undo_recorded
+        else
+            skip "the font was not installed by kickstart, left as it is"
+        fi
     fi
 
     if want "direnv"; then
@@ -448,8 +403,8 @@ if want "zsh"; then
         git -C "$OMZ" checkout -q -B master --track origin/master
     fi
 
-    # Before fzf: its installer creates a ~/.zshrc of one line, which then passed for the user's own.
-    if [[ ! -f "$HOME/.zshrc" ]] || ! grep -qvE '^[[:space:]]*(\[ -f ~/\.fzf\.zsh \] && source ~/\.fzf\.zsh)?$' "$HOME/.zshrc"; then
+    # fzf and zoxide create a ~/.zshrc of one line when they come first; that is not the user's own.
+    if [[ ! -f "$HOME/.zshrc" || -z "$(grep -vxF -e "$FZF_LINE" -e "$ZOXIDE_LINE" "$HOME/.zshrc" | tr -d '[:space:]')" ]]; then
         install "copying zshrc.template -> ~/.zshrc"
         put_file "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc" 644
     elif cmp -s "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc"; then
@@ -468,6 +423,7 @@ if want "zsh"; then
         echo '    eval "$(starship init zsh)"'
         echo '    eval "$(direnv hook zsh)"'
         echo "    $FZF_LINE"
+        echo "    $ZOXIDE_LINE"
     fi
     close_record
 fi
@@ -490,7 +446,7 @@ if want "fzf"; then
         tar -xzf "$WORK/$file" -C "$HOME/.fzf/bin" fzf
         "$HOME/.fzf/install" --key-bindings --completion --no-update-rc --no-bash --no-fish
         note_written "$HOME/.fzf.zsh"
-        grep -qs 'fzf\.zsh' "$HOME/.zshrc" || rc_line "$FZF_LINE" "$HOME/.zshrc"
+        grep -qs 'fzf\.zsh' "$HOME/.zshrc" || rc_line "$HOME/.zshrc" "$FZF_LINE"
     }
 
     # A run that was cut short leaves a folder without the program, or without ~/.fzf.zsh.
@@ -555,6 +511,61 @@ if want "starship"; then
     close_record
 fi
 
+# ── the font with the icons of the starship prompt ────────────────────────────
+if want "font"; then
+    next "$FONT"
+    open_new_record font-nerd
+
+    font_found() {
+        if is_macos; then
+            compgen -G "$HOME/Library/Fonts/JetBrainsMonoNerdFont*" >/dev/null || compgen -G "/Library/Fonts/JetBrainsMonoNerdFont*" >/dev/null
+        else
+            # A folder of that name counts too: without fontconfig nothing else tells, and it may be the user's.
+            [[ -d "$FONT_DIR" || -n "$(fc-list ":family=$FONT" 2>/dev/null)" ]]
+        fi
+    }
+    # font_needs COMMAND PACKAGE: ensure_cmd for a command whose package has another name.
+    font_needs() {
+        if ! command -v "$1" &>/dev/null; then
+            install "installing $2"
+            pkg_install "$2"
+        elif other_record apt "$2" >/dev/null; then
+            record package apt "$2"
+        fi
+    }
+    install_font() {
+        local tag
+        ensure_cmd curl
+        font_needs xz xz-utils
+        font_needs fc-cache fontconfig
+        tag="$(github_latest ryanoasis/nerd-fonts)"
+        github_download ryanoasis/nerd-fonts "$tag" JetBrainsMono.tar.xz SHA-256.txt
+        mkdir "$WORK/font"
+        # One family of the six in there, all of them would be 240 MB.
+        tar -xJf "$WORK/JetBrainsMono.tar.xz" -C "$WORK/font" --wildcards 'JetBrainsMonoNerdFont-*.ttf' OFL.txt
+        record_tree "$FONT_DIR"
+        rm -rf "$FONT_DIR"
+        cp -r "$WORK/font" "$FONT_DIR"
+        fc-cache "$FONT_DIR"
+        echo "  installed: $FONT $tag"
+    }
+
+    if recorded dir "$FONT_DIR" && [[ -d "$FONT_DIR" && "$UPDATE" == true ]]; then
+        update "updating the font"
+        install_font
+    elif is_macos && [[ "$UPDATE" == true ]] && command -v brew &>/dev/null && from_packages font-jetbrains-mono-nerd-font --cask; then
+        update "updating the font via brew"
+        pkg_upgrade font-jetbrains-mono-nerd-font --cask
+    elif font_found; then
+        skip "$FONT already installed"
+    else
+        install "installing $FONT"
+        if is_macos; then cask_install font-jetbrains-mono-nerd-font; else install_font; fi
+        echo "  Still squares instead of icons? Choose \"$FONT\" in the settings of your terminal."
+    fi
+    close_record
+fi
+
 # ── direnv ────────────────────────────────────────────────────────────────────
 if want "direnv"; then
     next "direnv"
@@ -606,7 +617,7 @@ if want "nvm"; then
         checkout_tag nvm-sh/nvm "$LATEST_NVM" "$HOME/.nvm"
         # The template loads nvm already.
         if [[ -n "$(rc_file)" ]] && ! grep -qs 'nvm\.sh' "$(rc_file)"; then
-            rc_line 'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; . "$NVM_DIR/bash_completion"; fi'
+            rc_line "$(rc_file)" 'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; . "$NVM_DIR/bash_completion"; fi'
         fi
     fi
     close_record
@@ -647,7 +658,7 @@ if want "fnm"; then
         fi
     elif [[ "$FNM_BIN_DIR" == "$HOME"/* ]] && ! grep -qsE '(share/|\.)fnm' "$RC"; then
         install "adding fnm to $RC"
-        rc_line "if [ -x \"$FNM_BIN_DIR/fnm\" ]; then export PATH=\"$FNM_BIN_DIR:\$PATH\"; eval \"\$(fnm env --use-on-cd --shell $FNM_SHELL)\"; fi"
+        rc_line "$RC" "if [ -x \"$FNM_BIN_DIR/fnm\" ]; then export PATH=\"$FNM_BIN_DIR:\$PATH\"; eval \"\$(fnm env --use-on-cd --shell $FNM_SHELL)\"; fi"
     fi
     close_record
 fi

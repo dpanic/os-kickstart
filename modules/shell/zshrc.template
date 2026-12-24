@@ -47,3 +47,6 @@ unset d
 if command -v fnm &>/dev/null; then
   eval "$(fnm env --use-on-cd --shell zsh)"
 fi
+
+# zoxide: "z name" goes to a folder you were in before. Last, it hooks into what is above.
+if command -v zoxide >/dev/null; then eval "$(zoxide init zsh)"; fi

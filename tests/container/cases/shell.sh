@@ -61,10 +61,10 @@ ok module $S --update; clean_zsh "updated"
 echo "--- uninstall, one by one: a new shell never complains"
 echo 'my byobu line' >>/home/dev/.byobu/status
 as_dev 'echo "alias me=1" >~/.oh-my-zsh/custom/mine.zsh; echo "alias mine=1" >>~/.zshrc'
-for c in plugins fzf starship direnv nvm fnm byobu git zsh; do ok module $S $c --uninstall; clean_zsh "$c removed"; done
+for c in plugins fzf starship font direnv nvm fnm byobu git zsh; do ok module $S $c --uninstall; clean_zsh "$c removed"; done
 grep -q mine /home/dev/.zshrc || fail "the user's own line is gone"
 ls /home/dev/.oh-my-zsh.bak-*/custom/mine.zsh /home/dev/.byobu.bak-*/status || fail "the user's files were not moved aside"
-for p in .oh-my-zsh .byobu .fzf .fzf.zsh .nvm .local/share/fnm .config/starship.toml .local/share/kickstart; do [[ ! -e /home/dev/$p ]] || fail "$p is still there"; done
+for p in .oh-my-zsh .byobu .fzf .fzf.zsh .nvm .local/share/fnm .config/starship.toml .local/share/fonts .local/share/kickstart; do [[ ! -e /home/dev/$p ]] || fail "$p is still there"; done
 ! grep -qs 'filter "lfs"' /home/dev/.gitconfig || fail "the LFS filter outlived git-lfs"
 [[ "$(getent passwd dev)" == */bin/bash ]] || fail "zsh is gone and still the login shell"
 rm -rf $H/.zshrc $H/.zshrc.bak-* $H/.oh-my-zsh.bak-* $H/.byobu.bak-*; snapshot after; same before after "$NOISE"

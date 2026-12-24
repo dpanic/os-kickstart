@@ -32,6 +32,7 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | zsh + oh-my-zsh | `shell-zsh` | The shell with a ready configuration |
 | fzf | `shell-fzf` | Fuzzy search for files and for the command history |
 | starship prompt | `shell-starship` | A fast prompt |
+| JetBrainsMono Nerd Font | `font-nerd` | A font with the icons that the starship prompt shows |
 | direnv | `shell-direnv` | Loads the environment variables of a folder when you enter it |
 | zsh-autosuggestions | `shell-autosuggestions` | Suggests commands from your history while you type; needs zsh |
 | zsh-syntax-highlighting | `shell-syntax-hl` | Colors a command while you type it, so a mistake shows before you run it; needs zsh |
@@ -40,10 +41,18 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | git config | `shell-git` | LFS, GitHub over SSH when your key works, a configuration template |
 | byobu + tmux | `shell-byobu` | A terminal multiplexer with mouse support *(Linux)* |
 | ncdu | `terminal-ncdu` | A viewer of what fills the disk |
+| zoxide | `terminal-zoxide` | A `cd` that learns your folders: `z name` goes to one you were in before; needs zsh |
+| eza | `terminal-eza` | A more colorful `ls` |
+| bat | `terminal-bat` | A `cat` with colors and line numbers |
+| btop | `terminal-btop` | Shows what uses the processor, memory, disks and network |
 | Yazi | `yazi` | A terminal file manager |
 | Docker | `docker` | Engine, Compose, BuildX and a daemon configuration |
 | Go | `go` | The latest version from go.dev |
 | Neovim + LazyVim | `neovim` | An editor set up like an IDE, with ripgrep, fd and lazygit |
+| Visual Studio Code | `dev-vscode` | The code editor, from the Microsoft repository |
+| Cursor | `dev-cursor` | A code editor with an AI assistant, from the Cursor repository; it now calls itself Grok Build |
+| GitHub CLI | `dev-gh` | GitHub in the terminal, from the GitHub repository |
+| Claude Code | `dev-claude-code` | An AI assistant for code in the terminal, from the Anthropic repository |
 | Google Chrome | `browser-chrome` | The browser, from Google *(Linux)* |
 | Brave | `browser-brave` | The browser, from the Brave repository *(Linux)* |
 | Signal Desktop | `app-signal` | The messenger, from the Signal repository *(Linux, only amd64)* |

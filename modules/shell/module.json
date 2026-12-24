@@ -50,6 +50,20 @@
     }
   },
   {
+    "id": "font-nerd",
+    "order": 155,
+    "script": "shell/install.sh",
+    "component": "font",
+    "label": "JetBrainsMono Nerd Font",
+    "description": "icons for the prompt",
+    "readme": "A font with the icons that the starship prompt shows",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["curl", "xz", "fc-cache"],
+    "installed": { "file": "$HOME/.local/share/fonts/JetBrainsMonoNerdFont" }
+  },
+  {
     "id": "shell-direnv",
     "order": 160,
     "script": "shell/install.sh",
