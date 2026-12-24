@@ -15,7 +15,7 @@ source "$REPO_DIR/lib.sh"
 
 ALL_COMPONENTS=(ncdu)
 parse_update_flag "$@"
-COMPONENTS=("${_CLEAN_ARGS[@]}")
+COMPONENTS=(${_CLEAN_ARGS[@]+"${_CLEAN_ARGS[@]}"})
 if [[ ${#COMPONENTS[@]} -eq 0 ]]; then
     COMPONENTS=("${ALL_COMPONENTS[@]}")
 fi
@@ -46,8 +46,7 @@ if [[ "$UNINSTALL" == true ]]; then
         echo "[REMOVE] ncdu..."
         if command -v ncdu &>/dev/null; then
             remove "removing ncdu"
-            if is_macos; then brew uninstall ncdu 2>/dev/null || true
-            else sudo apt-get remove -y ncdu 2>/dev/null || true; fi
+            if is_macos; then brew_remove ncdu; else apt_remove ncdu; fi
         else
             skip "ncdu not installed"
         fi

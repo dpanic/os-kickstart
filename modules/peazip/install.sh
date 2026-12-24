@@ -18,21 +18,8 @@ echo "=== PeaZip Archiver ($TITLE) ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
-    if is_macos; then
-        if [[ -d /Applications/PeaZip.app ]] || command -v peazip &>/dev/null; then
-            remove "removing PeaZip"
-            brew uninstall --cask peazip 2>/dev/null || true
-        else
-            skip "PeaZip not installed"
-        fi
-    elif is_linux; then
-        if dpkg -l peazip 2>/dev/null | grep -q '^ii'; then
-            remove "removing PeaZip"
-            sudo apt-get remove -y peazip 2>/dev/null || true
-        else
-            skip "PeaZip not installed"
-        fi
-    fi
+    remove "removing PeaZip"
+    if is_macos; then brew_remove peazip --cask; else apt_remove peazip; fi
     echo ""
     echo "=== PeaZip uninstall complete ==="
     exit 0
@@ -42,23 +29,20 @@ install_peazip_deb() {
     local label="$1"
     $label "fetching latest PeaZip GTK2 .deb from GitHub"
 
-    local PEAZIP_VER
-    PEAZIP_VER=$(curl -fsSI https://github.com/peazip/PeaZip/releases/latest 2>/dev/null \
-        | grep -i '^location:' | sed 's|.*/||' | tr -d '\r\n')
+    need_arch "PeaZip" amd64
+    ensure_cmd curl
+    local PEAZIP_VER url deb
+    PEAZIP_VER="$(github_latest peazip/PeaZip)"
+    url="https://github.com/peazip/PeaZip/releases/download/${PEAZIP_VER}"
+    deb="peazip_${PEAZIP_VER}.LINUX.GTK2-1_amd64.deb"
 
-    if [[ -z "$PEAZIP_VER" ]]; then
-        echo "  ERROR: could not determine latest PeaZip version"
-        echo "  Check: https://github.com/peazip/PeaZip/releases"
-        exit 1
-    fi
-
-    local DEB_URL="https://github.com/peazip/PeaZip/releases/download/${PEAZIP_VER}/peazip_${PEAZIP_VER}.LINUX.GTK2-1_amd64.deb"
-
-    TMP_DEB=$(mktemp /tmp/peazip-XXXXXX.deb)
-    echo "  downloading: $DEB_URL"
-    curl -fsSL -o "$TMP_DEB" "$DEB_URL"
-    sudo dpkg -i "$TMP_DEB" || sudo apt-get install -f -y
-    rm -f "$TMP_DEB"
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    echo "  downloading: $url/$deb"
+    curl -fsSL -o "$TMP_DIR/$deb" "$url/$deb"
+    curl -fsSL -o "$TMP_DIR/SHA256.txt" "$url/SHA256.txt"
+    check_sha256 "$TMP_DIR/$deb" "$(tr -d '\r' <"$TMP_DIR/SHA256.txt" | awk -v f="$deb" '$2 == f { print $1 }')"
+    sudo dpkg -i "$TMP_DIR/$deb" || sudo apt-get install -f -y
 
     # The GTK2 .deb declares no Depends but dynamically links libgtk-x11-2.0,
     # which is not part of a default Ubuntu 24.04+/26.04 install -- without it
@@ -67,7 +51,8 @@ install_peazip_deb() {
     if ! ldconfig -p | grep -q 'libgtk-x11-2.0.so.0'; then
         echo "  installing GTK2 runtime for peazip..."
         sudo apt-get install -y libgtk2.0-0t64 2>/dev/null \
-            || sudo apt-get install -y libgtk2.0-0 2>/dev/null || true
+            || sudo apt-get install -y libgtk2.0-0 \
+            || warn "the GTK2 runtime could not be installed; PeaZip will not start without it"
     fi
 
     PEAZIP_VER=$(dpkg -l peazip 2>/dev/null | awk '/^ii/{print $3}' || echo '?')
@@ -80,7 +65,7 @@ if is_macos; then
     if [[ -d /Applications/PeaZip.app ]] || command -v peazip &>/dev/null; then
         if [[ "$UPDATE" == true ]]; then
             update "updating PeaZip via Homebrew cask"
-            brew upgrade --cask peazip 2>/dev/null || skip "PeaZip already at latest"
+            pkg_upgrade peazip --cask
         else
             skip "PeaZip already installed"
         fi
