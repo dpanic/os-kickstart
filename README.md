@@ -2,7 +2,7 @@
 
 One program that sets up a new Ubuntu or macOS machine from a menu in the terminal, and undoes it when you change your mind.
 
-![The menu: a list of tools and settings with their installed versions, a few of them selected](demo.gif)
+![The menu: fzf and ncdu are found with the search, selected and installed](demo.gif)
 
 On Ubuntu 24.04 or 26.04:
 
@@ -34,7 +34,7 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | nvm, fnm | Node.js version managers, take one |
 | byobu + tmux | A terminal multiplexer with mouse support *(Linux)* |
 | Yazi, ncdu | A terminal file manager, and a viewer of what fills the disk |
-| git | LFS, GitHub over SSH, a configuration template |
+| git | LFS, GitHub over SSH when your key works, a configuration template |
 | Chrome, Brave, Signal, PeaZip | From their own sources *(Linux; Signal and PeaZip only on amd64)* |
 
 **Desktop and system** (Linux)
