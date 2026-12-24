@@ -10,16 +10,30 @@ printf '#!/bin/bash\necho "curl $*"; exit 22\n' >/usr/local/bin/curl; chmod +x /
 ko module $B chrome; has "google-chrome-stable_current_arm64.deb"; rm /usr/local/bin/uname /usr/local/bin/curl
 
 echo "--- install, again, update, uninstall"
-ok module $B; ok module $B; lacks "[INSTALL]"; ok module $B --update; lacks "already at latest"
+need_system; need curl gpg; snapshot before; ok module $B; ok module $B; lacks "[INSTALL]"; ok module $B --update; lacks "already at latest"
 for c in google-chrome brave-browser signal-desktop; do command -v $c >/dev/null || fail "no $c"; done
 
 echo "--- an update that fails is an error"
 printf '#!/bin/bash\nexit 100\n' >/usr/local/bin/apt-get; chmod +x /usr/local/bin/apt-get
 ko module $B brave --update; has "[ERROR]"; lacks "latest"
-ko module $B brave --uninstall; has "apt could not remove brave-browser"; rm /usr/local/bin/apt-get
+ko module $B brave --uninstall; has "apt-get remove -y"; has "[ERROR]"; rm /usr/local/bin/apt-get
+
+echo "--- one goes, and the others keep what they need; apt puts nothing else in its place"
+# As if Signal had come without naming it: only Chrome's record has the library.
+as_dev "sed -i '/libasound2t64/d' ~/.local/state/kickstart/items/app-signal"
+ok module $B chrome --uninstall; hash -r; ! command -v google-chrome || fail "Chrome stayed for another browser"
+for c in brave-browser signal-desktop; do command -v $c >/dev/null || fail "$c went with Chrome"; done
+ok module $B brave --uninstall; hash -r; ! command -v brave-browser || fail "Brave is left"
+command -v signal-desktop >/dev/null && dpkg -s libasound2t64 >/dev/null || fail "Signal lost what it needs"
 
 ok module $B --uninstall; hash -r
 for c in google-chrome brave-browser signal-desktop; do command -v $c && fail "$c left"; done
 for f in /etc/apt/sources.list.d/*{brave,signal}* /usr/share/keyrings/*{brave,signal}*; do [[ ! -e $f ]] || fail "$f left"; done
+# Signal's own package leaves an empty marker, and takes Ubuntu's profile for Signal along.
+snapshot after; same before after "$KEPT_BY_APT|/opt/Signal/.signal-postinst|/etc/apparmor.d/signal-desktop"
 ok module $B --uninstall; hash -r
+
+echo "--- a machine set up by v1.12.0"
+ok last_module $B; ok module $B --uninstall; hash -r
+for c in google-chrome brave-browser signal-desktop; do command -v $c && fail "$c of v1.12.0 left"; done
 echo "all good"

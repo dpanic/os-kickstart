@@ -31,12 +31,20 @@ function ya() {
 WRAPPER
 }
 
+open_record yazi
+
 TITLE="Install"
 [[ "$UNINSTALL" == true ]] && TITLE="Uninstall"
 echo "=== Yazi Terminal File Manager ($TITLE) ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
+    if has_record; then
+        undo_recorded
+        echo ""
+        echo "=== Yazi uninstall complete ==="
+        exit 0
+    fi
     if is_macos; then
         remove "removing yazi"
         brew_remove yazi
@@ -65,19 +73,16 @@ install_yazi_from_zip() {
     $label "downloading latest yazi binary from GitHub"
     local ZIP_URL="https://github.com/sxyazi/yazi/releases/latest/download/$build.zip"
 
-    TMP_DIR=$(mktemp -d /tmp/yazi-XXXXXX)
     echo "  downloading: $ZIP_URL"
-    curl -fsSL -o "$TMP_DIR/yazi.zip" "$ZIP_URL"
-    unzip -q "$TMP_DIR/yazi.zip" -d "$TMP_DIR"
+    curl -fsSL -o "$WORK/yazi.zip" "$ZIP_URL"
+    unzip -q "$WORK/yazi.zip" -d "$WORK"
 
-    if ! "$TMP_DIR/$build/yazi" --version >/dev/null; then
+    if ! "$WORK/$build/yazi" --version >/dev/null; then
         error "the downloaded yazi does not run on this machine. Nothing was changed."
         exit 1
     fi
-    sudo install -m 755 "$TMP_DIR/$build/yazi" /usr/local/bin/yazi
-    sudo install -m 755 "$TMP_DIR/$build/ya"   /usr/local/bin/ya
-
-    rm -rf "$TMP_DIR"
+    put_bin "$WORK/$build/yazi" /usr/local/bin/yazi
+    put_bin "$WORK/$build/ya" /usr/local/bin/ya
     echo "  installed: $(yazi --version 2>/dev/null || echo 'yazi')"
 }
 
@@ -109,7 +114,7 @@ if [[ -d "$YAZI_CONFIG" ]]; then
     skip "~/.config/yazi/ already exists"
 else
     install "creating ~/.config/yazi/"
-    mkdir -p "$YAZI_CONFIG"
+    make_dir "$YAZI_CONFIG"
 fi
 
 # [3/3] Shell wrapper for cd-on-exit behavior
@@ -119,11 +124,13 @@ if [[ -f "$WRAPPER_FILE" ]]; then
     skip "ya.sh wrapper already exists"
 else
     install "creating ya.sh cd-on-exit wrapper"
-    wrapper >"$WRAPPER_FILE"
+    wrapper >"$WORK/ya.sh"
+    put_file "$WORK/ya.sh" "$WRAPPER_FILE" 644
     echo ""
     echo "  Add to your .zshrc to enable cd-on-exit:"
     echo "    source ~/.config/yazi/ya.sh"
 fi
+close_record
 
 echo ""
 echo "=== Yazi installation complete ==="

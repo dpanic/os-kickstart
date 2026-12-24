@@ -36,6 +36,11 @@ echo "--- GNOME from v1.11.0: no record, so the system's defaults, and the user 
 ok old_module $G; ok module $G; ok module $G --uninstall; has "mine@x"; has "gnome-extensions enable NAME"
 [[ "$(get $K delay)" == "uint32 500" && ! -e /tmp/ext/on/off@x ]] || { state; fail "v1.11.0 machine"; }
 
+echo "--- GNOME from v1.12.0, which had a file of its own for this: uninstall, and taken over"
+set_ $K delay 333; state >/tmp/before; ok last_module $G; ok module $G --uninstall; state >/tmp/after; diff /tmp/before /tmp/after || fail "v1.12.0 not as before"
+ok last_module $G; ok module $G; ok module $G --uninstall; state >/tmp/after; diff /tmp/before /tmp/after || fail "taken over from v1.12.0, not as before"
+[[ ! -e /home/dev/.local/state/kickstart && -z "$(find /home/dev/.config/systemd -type f)" ]] || fail "something of kickstart is left"
+
 echo "--- Nautilus: the limit is in megabytes; index and thumbnails are cleared once"
 N=nautilus/optimize.sh; mkdir -p /home/dev/.cache/thumbnails; touch /home/dev/.cache/thumbnails/a; chown -R dev: /home/dev/.cache
 set_ org.freedesktop.Tracker3.Miner.Files index-recursive-directories "\"['&DOWNLOAD']\""
@@ -43,4 +48,9 @@ ok module $N; has " reset "; [[ "$(get org.gnome.nautilus.preferences thumbnail-
 [[ ! -e /home/dev/.cache/thumbnails/a ]] || fail "cache kept the first time"
 touch /home/dev/.cache/thumbnails/b; ok module $N; lacks " reset "; [[ -e /home/dev/.cache/thumbnails/b ]] || fail "cache cleared again"
 ok module $N --uninstall; [[ "$(get org.gnome.nautilus.preferences thumbnail-limit)" == "uint64 50" ]] || fail "limit not back"
+[[ "$(get org.freedesktop.Tracker3.Miner.Files index-recursive-directories)" == "['&DOWNLOAD']" ]] || fail "the user's own folders are not back"
+for m in "ok module" "echo"; do
+    ok last_module $N; $m $N; ok module $N --uninstall
+    [[ "$(get org.gnome.nautilus.preferences thumbnail-limit)" == "uint64 50" && "$(get org.gnome.nautilus.preferences show-image-thumbnails)" == "'local-only'" ]] || fail "v1.12.0 machine, $m"
+done
 echo "all good"

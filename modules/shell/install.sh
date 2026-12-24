@@ -46,9 +46,17 @@ ZSHRC_REFS=(
 )
 OMZ="$HOME/.oh-my-zsh"
 ZSH_CUSTOM="${ZSH_CUSTOM:-$OMZ/custom}"
+# The two plugins are two items of the program with the same component.
+PLUGINS=(zsh-autosuggestions zsh-syntax-highlighting)
+case "${KICKSTART_ID:-}" in
+    shell-autosuggestions) PLUGINS=(zsh-autosuggestions) ;;
+    shell-syntax-hl) PLUGINS=(zsh-syntax-highlighting) ;;
+esac
+plugin_id() { if [[ "$1" == zsh-autosuggestions ]]; then echo shell-autosuggestions; else echo shell-syntax-hl; fi; }
 BYOBU_DIR="$HOME/.byobu"
 BYOBU_CONFIGS=(".tmux.conf" ".ctrl-a-workaround" "backend" "color.tmux" "datetime.tmux" "keybindings" "keybindings.tmux" "status")
-# Its installer adds this to the rc file only, so this script would not see an installed fnm.
+FZF_LINE='[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh'
+# On PATH only through the rc file, so this script would not see an installed fnm.
 FNM_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/fnm"
 PATH="$PATH:$HOME/.fnm:$FNM_HOME"
 
@@ -80,12 +88,70 @@ edit_rc() {
     [[ -f "$1" ]] || return 0
     new="$(mktemp)"
     perl -0pe "$2" "$1" >"$new"
-    if ! cmp -s "$1" "$new"; then cat "$new" >"$1"; fi
+    if ! cmp -s "$1" "$new"; then rewrite "$1" "$new"; fi
     rm -f "$new"
+}
+
+# rc_line TEXT [FILE]: adds it to the file a new shell reads.
+rc_line() {
+    local rc="${2:-}"
+    if [[ -z "$rc" ]]; then rc="$(rc_file)"; fi
+    if [[ ! -e "$rc" ]]; then
+        : >"$WORK/empty"
+        put_file "$WORK/empty" "$rc" 644
+    fi
+    add_line "$rc" "$1"
+}
+
+# git_set KEY VALUE: in ~/.gitconfig, with the earlier value in the record when the file is the user's.
+git_set() {
+    local old
+    old="$(git config --global --get "$1" || true)"
+    [[ "$old" != "$2" ]] || return 0
+    if ! recorded file "$HOME/.gitconfig"; then
+        record setting "git $1" "$old"
+        note_written "git $1" "$2"
+    fi
+    edit_ours "$HOME/.gitconfig" git config --global "$1" "$2"
+}
+
+set_login_shell() {
+    sudo -n chsh -s "$1" "$(id -un)" 2>/dev/null || { [[ -t 0 ]] && chsh -s "$1"; }
+}
+
+# keep_edited FILE: with changes of the user's it stays in its place, a shell or git needs it there.
+keep_edited() { if [[ -f "$1" ]] && ! is_noted "$1"; then KEEP+=("$1"); fi; }
+
+undo_setting() {
+    local key="${1#git }"
+    case "$1" in
+        "git "*)
+            # One the user has changed since is the user's.
+            if is_noted "$1" "$(git config --global --get "$key" || true)"; then
+                if [[ -n "$2" ]]; then
+                    edit_ours "$HOME/.gitconfig" git config --global "$key" "$2"
+                else
+                    edit_ours "$HOME/.gitconfig" git config --global --unset "$key"
+                fi
+            fi
+            forget_written "$1" ;;
+        git-lfs-filter)
+            # It would make every checkout of an LFS file fail.
+            edit_ours "$HOME/.gitconfig" git lfs uninstall || warn "git-lfs could not take its filter out of ~/.gitconfig" ;;
+        login-shell)
+            [[ "$(basename "$(login_shell)")" == zsh ]] || return 0
+            if ! set_login_shell "$2"; then
+                error "zsh is still the login shell. Run: chsh -s $2  and then uninstall again"
+                return 1
+            fi
+            echo "  login shell: $2" ;;
+        *) error "unknown setting $1 in $RECORD"; return 1 ;;
+    esac
 }
 
 # guard_zshrc PERL: the same for ~/.zshrc on uninstall, with one dated copy and a word about it.
 ZSHRC_COPY=""
+ZSHRC_OURS=false
 guard_zshrc() {
     local before
     [[ -f "$HOME/.zshrc" ]] || return 0
@@ -93,9 +159,10 @@ guard_zshrc() {
     if [[ -z "$ZSHRC_COPY" ]]; then
         ZSHRC_COPY="$(dated_name "$HOME/.zshrc")"
         cp -p "$HOME/.zshrc" "$ZSHRC_COPY"
-        # Kickstart's own file needs no copy.
-        if is_ours "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then
-            cp "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc"
+        if is_ours "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then ZSHRC_OURS=true; fi
+        # Only a template: a file with nothing but fzf's line is kickstart's too, and has to stay that.
+        if is_one_of "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then
+            edit_ours "$HOME/.zshrc" cp "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc"
         fi
     fi
     edit_rc "$HOME/.zshrc" "$1"
@@ -106,7 +173,7 @@ guard_zshrc() {
 # Copies that turned out to be the same, or kickstart's own file, are not kept.
 finish_zshrc() {
     [[ -n "$ZSHRC_COPY" ]] || return 0
-    if cmp -s "$ZSHRC_COPY" "$HOME/.zshrc" || is_ours "$ZSHRC_COPY" "${ZSHRC_REFS[@]}"; then
+    if [[ "$ZSHRC_OURS" == true ]] || cmp -s "$ZSHRC_COPY" "$HOME/.zshrc"; then
         rm -f "$ZSHRC_COPY"
     else
         echo "  your ~/.zshrc before this: $ZSHRC_COPY"
@@ -130,14 +197,18 @@ omz_has_own_files() {
 if [[ "$UNINSTALL" == true ]]; then
     if want "plugins"; then
         echo "[REMOVE] zsh plugins..."
-        for p in zsh-autosuggestions zsh-syntax-highlighting; do
-            if [[ -d "$ZSH_CUSTOM/plugins/$p" ]]; then
+        for p in "${PLUGINS[@]}"; do
+            open_record "$(plugin_id "$p")"
+            if has_record; then
+                drop_tree "$ZSH_CUSTOM/plugins/$p"
+                undo_recorded
+            elif [[ -d "$ZSH_CUSTOM/plugins/$p" ]]; then
                 remove "$p"
                 rm -rf "$ZSH_CUSTOM/plugins/$p"
             else
                 skip "$p not found"
             fi
-            guard_zshrc "s/^(plugins=\\([^)]*?)[ \\t]*(?<![\\w-])$p(?![\\w-])/\$1/m"
+            [[ -d "$ZSH_CUSTOM/plugins/$p" ]] || guard_zshrc "s/^(plugins=\\([^)]*?)[ \\t]*(?<![\\w-])$p(?![\\w-])/\$1/m"
         done
         # Left over where the plugins came without oh-my-zsh.
         rmdir "$ZSH_CUSTOM/plugins" "$ZSH_CUSTOM" "$OMZ" 2>/dev/null || true
@@ -145,7 +216,11 @@ if [[ "$UNINSTALL" == true ]]; then
 
     if want "nvm"; then
         echo "[REMOVE] nvm..."
-        if [[ -d "$HOME/.nvm" ]]; then
+        open_record shell-nvm
+        if has_record; then
+            drop_tree "$HOME/.nvm"
+            undo_recorded
+        elif [[ -d "$HOME/.nvm" ]]; then
             remove "removing ~/.nvm"
             rm -rf "$HOME/.nvm"
         else
@@ -155,21 +230,32 @@ if [[ "$UNINSTALL" == true ]]; then
 
     if want "fnm"; then
         echo "[REMOVE] fnm..."
-        if command -v fnm &>/dev/null; then
+        open_record shell-fnm
+        if has_record; then
+            drop_tree "$FNM_HOME"
+            undo_recorded
+        elif command -v fnm &>/dev/null; then
             remove "removing fnm"
             if is_macos; then brew_remove fnm; fi
             rm -rf "$FNM_HOME" "$HOME/.fnm"
         else
             skip "fnm not installed"
         fi
+        hash -r
+        command -v fnm &>/dev/null || rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/fnm_multishells"
         for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-            edit_rc "$rc" 's/\n?# fnm\nFNM_PATH=[^\n]*\nif \[ -d [^\n]*\n(?:[ \t]+[^\n]*\n)+fi\n//g'
+            command -v fnm &>/dev/null || edit_rc "$rc" 's/\n?# fnm\nFNM_PATH=[^\n]*\nif \[ -d [^\n]*\n(?:[ \t]+[^\n]*\n)+fi\n//g'
         done
     fi
 
     if want "fzf"; then
         echo "[REMOVE] fzf..."
-        if [[ -d "$HOME/.fzf" ]]; then
+        open_record shell-fzf
+        if has_record; then
+            drop_tree "$HOME/.fzf"
+            undo_recorded
+            hash -r
+        elif [[ -d "$HOME/.fzf" ]]; then
             remove "uninstalling fzf"
             "$HOME/.fzf/uninstall" </dev/null || warn "fzf's own uninstall failed, its line may still be in ~/.zshrc"
             rm -rf "$HOME/.fzf"
@@ -181,30 +267,42 @@ if [[ "$UNINSTALL" == true ]]; then
 
     if want "starship"; then
         echo "[REMOVE] starship..."
-        if command -v starship &>/dev/null; then
-            remove "removing starship binary"
-            sudo rm -f "$(command -v starship)"
+        open_record shell-starship
+        if has_record; then
+            undo_recorded
         else
-            skip "starship not installed"
+            if command -v starship &>/dev/null; then
+                remove "removing starship binary"
+                sudo rm -f "$(command -v starship)"
+            else
+                skip "starship not installed"
+            fi
+            if [[ -f "$HOME/.config/starship.toml" ]]; then remove_ours "$HOME/.config/starship.toml" "$SCRIPT_DIR/starship.toml"; fi
         fi
-        if [[ -f "$HOME/.config/starship.toml" ]]; then remove_ours "$HOME/.config/starship.toml" "$SCRIPT_DIR/starship.toml"; fi
-        guard_zshrc 's/^eval "\$\(starship init zsh\)"/command -v starship >\/dev\/null && $&/m'
+        command -v starship &>/dev/null || guard_zshrc 's/^eval "\$\(starship init zsh\)"/command -v starship >\/dev\/null && $&/m'
     fi
 
     if want "direnv"; then
         echo "[REMOVE] direnv..."
-        if command -v direnv &>/dev/null; then
+        open_record shell-direnv
+        if has_record; then
+            undo_recorded
+        elif command -v direnv &>/dev/null; then
             remove "removing direnv"
             if is_macos; then brew_remove direnv; else apt_remove direnv; fi
         else
             skip "direnv not installed"
         fi
-        guard_zshrc 's/^eval "\$\(direnv hook zsh\)"/command -v direnv >\/dev\/null && $&/m'
+        command -v direnv &>/dev/null || guard_zshrc 's/^eval "\$\(direnv hook zsh\)"/command -v direnv >\/dev\/null && $&/m'
     fi
 
     if want "git"; then
         echo "[REMOVE] git-lfs..."
-        if command -v git-lfs &>/dev/null; then
+        open_record shell-git
+        if has_record; then
+            if recorded file "$HOME/.gitconfig"; then keep_edited "$HOME/.gitconfig"; fi
+            undo_recorded
+        elif command -v git-lfs &>/dev/null; then
             remove "removing git-lfs"
             # Its filter in ~/.gitconfig would make every checkout of an LFS file fail.
             git lfs uninstall || warn "git-lfs could not take its filter out of ~/.gitconfig"
@@ -213,18 +311,30 @@ if [[ "$UNINSTALL" == true ]]; then
             skip "git-lfs not installed"
         fi
         drop_template gitconfig.template
-        echo "  note: ~/.gitconfig stays, it holds your name and e-mail"
+        if [[ -f "$HOME/.gitconfig" ]]; then echo "  note: ~/.gitconfig stays, it holds your name and e-mail"; fi
     fi
 
     if want "byobu"; then
         echo "[REMOVE] byobu..."
-        if command -v byobu &>/dev/null; then
+        open_record shell-byobu
+        BY_RECORD=false
+        if has_record; then
+            BY_RECORD=true
+            # A folder of kickstart's with changes of the user's is kept in one piece.
+            if recorded dir "$BYOBU_DIR"; then
+                for cfg in "${BYOBU_CONFIGS[@]}"; do
+                    if is_noted "$BYOBU_DIR/$cfg"; then rm -f "$BYOBU_DIR/$cfg"; fi
+                done
+                rmdir "$BYOBU_DIR" 2>/dev/null || move_aside "$BYOBU_DIR"
+            fi
+            undo_recorded
+        elif command -v byobu &>/dev/null; then
             remove "removing byobu"
             if is_linux; then apt_remove byobu; fi
         else
             skip "byobu not installed"
         fi
-        if [[ -d "$BYOBU_DIR" ]]; then
+        if [[ "$BY_RECORD" == false && -d "$BYOBU_DIR" ]]; then
             had_own=false
             for cfg in "${BYOBU_CONFIGS[@]}"; do
                 # v1.11.0 kept the user's file as .bak.
@@ -244,7 +354,21 @@ if [[ "$UNINSTALL" == true ]]; then
 
     if want "zsh"; then
         echo "[REMOVE] oh-my-zsh..."
-        if [[ ! -d "$OMZ" ]]; then
+        open_record shell-zsh
+        BY_RECORD=false
+        if has_record; then
+            BY_RECORD=true
+            if recorded dir "$OMZ" && omz_has_own_files; then
+                echo "  ~/.oh-my-zsh holds files of your own"
+                move_aside "$OMZ"
+            fi
+            drop_tree "$OMZ"
+            keep_edited "$HOME/.zshrc"
+            if recorded setting login-shell; then undo_setting login-shell "$(recorded_value login-shell)" || exit 1; fi
+            # An account whose login shell is gone cannot log in.
+            if grep -qE '/zsh$' /etc/passwd; then KEEP+=(zsh); fi
+            undo_recorded
+        elif [[ ! -d "$OMZ" ]]; then
             skip "oh-my-zsh not installed"
         elif omz_has_own_files; then
             echo "  ~/.oh-my-zsh holds files of your own"
@@ -253,9 +377,9 @@ if [[ "$UNINSTALL" == true ]]; then
             remove "removing ~/.oh-my-zsh"
             rm -rf "$OMZ"
         fi
-        guard_zshrc 's/^source ("?)\$ZSH\/oh-my-zsh\.sh\1/[ -f "\$ZSH\/oh-my-zsh.sh" ] && $&/m'
+        [[ -d "$OMZ" ]] || guard_zshrc 's/^source ("?)\$ZSH\/oh-my-zsh\.sh\1/[ -f "\$ZSH\/oh-my-zsh.sh" ] && $&/m'
         drop_template zshrc.template
-        echo "  note: zsh package and default shell left intact"
+        if [[ "$BY_RECORD" == false ]]; then echo "  note: zsh package and default shell left intact"; fi
     fi
 
     finish_zshrc
@@ -273,13 +397,13 @@ github_ssh_works() {
     [[ "$answer" == *"successfully authenticated"* ]]
 }
 
-if want zsh || want fzf || want plugins || want nvm || want git; then ensure_cmd git; fi
-ensure_cmd curl
 github_https
 
 # ── zsh + oh-my-zsh ──────────────────────────────────────────────────────────
 if want "zsh"; then
     next "zsh + oh-my-zsh"
+    open_record shell-zsh
+    ensure_cmd git
 
     if command -v zsh &>/dev/null; then
         skip "zsh $(zsh --version | head -1) already installed"
@@ -293,10 +417,13 @@ if want "zsh"; then
     ZSH_BIN="$(command -v zsh)"
     if [[ "$(basename "$(login_shell)")" == "zsh" ]]; then
         skip "zsh is already the default shell"
-    elif sudo -n chsh -s "$ZSH_BIN" "$(id -un)" 2>/dev/null || { [[ -t 0 ]] && chsh -s "$ZSH_BIN"; }; then
-        install "zsh is now the default shell, from the next login"
     else
-        warn "the default shell could not be changed. To do it yourself, run: chsh -s $ZSH_BIN"
+        record setting login-shell "$(login_shell)"
+        if set_login_shell "$ZSH_BIN"; then
+            install "zsh is now the default shell, from the next login"
+        else
+            warn "the default shell could not be changed. To do it yourself, run: chsh -s $ZSH_BIN"
+        fi
     fi
 
     if [[ -f "$OMZ/oh-my-zsh.sh" ]]; then
@@ -309,6 +436,7 @@ if want "zsh"; then
     else
         install "cloning oh-my-zsh"
         # Not "git clone": the directory is there already when the plugins came first.
+        record_tree "$OMZ"
         git init -q "$OMZ"
         git -C "$OMZ" remote add origin https://github.com/ohmyzsh/ohmyzsh.git 2>/dev/null || true
         git -C "$OMZ" fetch -q --depth=1 origin master
@@ -318,12 +446,12 @@ if want "zsh"; then
     # Before fzf: its installer creates a ~/.zshrc of one line, which then passed for the user's own.
     if [[ ! -f "$HOME/.zshrc" ]] || ! grep -qvE '^[[:space:]]*(\[ -f ~/\.fzf\.zsh \] && source ~/\.fzf\.zsh)?$' "$HOME/.zshrc"; then
         install "copying zshrc.template -> ~/.zshrc"
-        cat "$SCRIPT_DIR/zshrc.template" >"$HOME/.zshrc"
+        put_file "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc" 644
     elif cmp -s "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc"; then
         skip "~/.zshrc is up to date"
     elif is_ours "$HOME/.zshrc" "${ZSHRC_REFS[@]}"; then
         update "~/.zshrc was the template of an earlier release, now the current one"
-        cat "$SCRIPT_DIR/zshrc.template" >"$HOME/.zshrc"
+        put_file "$SCRIPT_DIR/zshrc.template" "$HOME/.zshrc" 644 "${ZSHRC_REFS[@]}"
     else
         skip "~/.zshrc already exists (not overwriting)"
         echo ""
@@ -334,57 +462,86 @@ if want "zsh"; then
         echo "    plugins=(fzf git zsh-autosuggestions zsh-syntax-highlighting)"
         echo '    eval "$(starship init zsh)"'
         echo '    eval "$(direnv hook zsh)"'
-        echo '    [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh'
+        echo "    $FZF_LINE"
     fi
+    close_record
 fi
 
 # ── fzf ───────────────────────────────────────────────────────────────────────
 if want "fzf"; then
     next "fzf"
+    open_record shell-fzf
+    ensure_cmd git curl
+    # Its installer writes ~/.fzf.zsh, and the binary into ~/.fzf/bin.
+    setup_fzf() {
+        "$HOME/.fzf/install" --key-bindings --completion --no-update-rc --no-bash --no-fish
+        note_written "$HOME/.fzf.zsh"
+        grep -qs 'fzf\.zsh' "$HOME/.zshrc" || rc_line "$FZF_LINE" "$HOME/.zshrc"
+    }
 
     if [[ -d "$HOME/.fzf" ]]; then
         if [[ "$UPDATE" == true ]]; then
             update "updating fzf"
             git_update_shallow "$HOME/.fzf"
-            "$HOME/.fzf/install" --all --no-bash --no-fish
+            setup_fzf
         else
             skip "fzf already installed at ~/.fzf"
         fi
     else
         install "cloning fzf from git"
+        record_tree "$HOME/.fzf"
         git clone --depth 1 https://github.com/junegunn/fzf.git "$HOME/.fzf"
-        "$HOME/.fzf/install" --all --no-bash --no-fish
+        record_file "$HOME/.fzf.zsh"
+        setup_fzf
     fi
+    close_record
 fi
 
 # ── starship ──────────────────────────────────────────────────────────────────
 if want "starship"; then
     next "starship"
+    open_record shell-starship
+    # Kickstart used to run the project's own installer, which puts the same file there.
+    install_starship() {
+        local file
+        case "$(uname -s)-$(machine_arch)" in
+            Linux-amd64)  file=starship-x86_64-unknown-linux-musl.tar.gz ;;
+            Linux-arm64)  file=starship-aarch64-unknown-linux-musl.tar.gz ;;
+            Darwin-amd64) file=starship-x86_64-apple-darwin.tar.gz ;;
+            Darwin-arm64) file=starship-aarch64-apple-darwin.tar.gz ;;
+            *) need_arch starship amd64 arm64 ;;
+        esac
+        ensure_cmd curl
+        curl -fsSL -o "$WORK/$file" "https://github.com/starship/starship/releases/latest/download/$file"
+        tar -xzf "$WORK/$file" -C "$WORK" starship
+        put_bin "$WORK/starship" /usr/local/bin/starship
+    }
 
     if command -v starship &>/dev/null; then
         if [[ "$UPDATE" == true ]]; then
             update "updating starship"
-            curl -fsSL https://starship.rs/install.sh | sh -s -- -y
+            install_starship
         else
             skip "starship $(starship --version | head -1) already installed"
         fi
     else
         install "installing starship"
-        curl -fsSL https://starship.rs/install.sh | sh -s -- -y
+        install_starship
     fi
 
-    mkdir -p "$HOME/.config"
     if [[ -f "$HOME/.config/starship.toml" ]]; then
         skip "~/.config/starship.toml already exists (not overwriting)"
     else
         install "copying starship.toml"
-        cp "$SCRIPT_DIR/starship.toml" "$HOME/.config/starship.toml"
+        put_file "$SCRIPT_DIR/starship.toml" "$HOME/.config/starship.toml" 644
     fi
+    close_record
 fi
 
 # ── direnv ────────────────────────────────────────────────────────────────────
 if want "direnv"; then
     next "direnv"
+    open_record shell-direnv
 
     if command -v direnv &>/dev/null; then
         skip "direnv $(direnv version) already installed"
@@ -392,96 +549,98 @@ if want "direnv"; then
         install "installing direnv"
         pkg_install direnv
     fi
+    close_record
 fi
 
 # ── zsh plugins ───────────────────────────────────────────────────────────────
 if want "plugins"; then
     next "zsh plugins"
 
-    if [[ -d "$ZSH_CUSTOM/plugins/zsh-autosuggestions" ]]; then
-        if [[ "$UPDATE" == true ]]; then
-            update "updating zsh-autosuggestions"
-            git_update_shallow "$ZSH_CUSTOM/plugins/zsh-autosuggestions"
+    for p in "${PLUGINS[@]}"; do
+        open_record "$(plugin_id "$p")"
+        ensure_cmd git
+        if [[ ! -d "$ZSH_CUSTOM/plugins/$p" ]]; then
+            install "cloning $p"
+            record_tree "$ZSH_CUSTOM/plugins/$p"
+            git clone --depth=1 "https://github.com/zsh-users/$p.git" "$ZSH_CUSTOM/plugins/$p"
+        elif [[ "$UPDATE" == true ]]; then
+            update "updating $p"
+            git_update_shallow "$ZSH_CUSTOM/plugins/$p"
         else
-            skip "zsh-autosuggestions already installed"
+            skip "$p already installed"
         fi
-    else
-        install "cloning zsh-autosuggestions"
-        git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions.git \
-            "$ZSH_CUSTOM/plugins/zsh-autosuggestions"
-    fi
-
-    if [[ -d "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting" ]]; then
-        if [[ "$UPDATE" == true ]]; then
-            update "updating zsh-syntax-highlighting"
-            git_update_shallow "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting"
-        else
-            skip "zsh-syntax-highlighting already installed"
-        fi
-    else
-        install "cloning zsh-syntax-highlighting"
-        git clone --depth=1 https://github.com/zsh-users/zsh-syntax-highlighting.git \
-            "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting"
-    fi
+        close_record
+    done
 fi
 
 # ── nvm ───────────────────────────────────────────────────────────────────────
 if want "nvm"; then
     next "nvm"
+    open_record shell-nvm
 
     if [[ -s "$HOME/.nvm/nvm.sh" && "$UPDATE" != true ]]; then
         skip "nvm already installed at ~/.nvm"
     else
+        ensure_cmd git curl
         LATEST_NVM="$(github_latest nvm-sh/nvm)"
         install "installing nvm $LATEST_NVM"
-        RC="$(rc_file)"
-        # The template loads nvm already; another file gets the lines from nvm's installer.
-        if [[ -n "$RC" ]] && grep -qs 'nvm\.sh' "$RC"; then RC=/dev/null; fi
-        curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${LATEST_NVM}/install.sh" | PROFILE="$RC" bash
+        if [[ ! -d "$HOME/.nvm" ]]; then record_tree "$HOME/.nvm"; fi
+        # What nvm's installer does, without a script from the net that edits files on its own.
+        git init -q "$HOME/.nvm"
+        git -C "$HOME/.nvm" remote add origin https://github.com/nvm-sh/nvm.git 2>/dev/null || true
+        git -C "$HOME/.nvm" fetch -q --depth=1 origin "refs/tags/$LATEST_NVM"
+        git -C "$HOME/.nvm" checkout -q -f FETCH_HEAD
+        # The template loads nvm already.
+        if [[ -n "$(rc_file)" ]] && ! grep -qs 'nvm\.sh' "$(rc_file)"; then
+            rc_line 'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; . "$NVM_DIR/bash_completion"; fi'
+        fi
     fi
+    close_record
 fi
 
 # ── fnm ──────────────────────────────────────────────────────────────────────
 if want "fnm"; then
     next "fnm"
+    open_record shell-fnm
 
     if command -v fnm &>/dev/null && [[ "$UPDATE" != true ]]; then
         skip "fnm $(fnm --version 2>/dev/null) already installed"
     elif is_macos; then
         if command -v fnm &>/dev/null; then pkg_upgrade fnm; else pkg_install fnm; fi
     else
+        need_arch fnm amd64 arm64
+        ensure_cmd curl unzip
         install "installing the latest fnm"
-        ensure_cmd unzip
-        FNM_ARGS=(--skip-shell)
-        [[ -n "$(rc_file)" ]] || FNM_ARGS=()
-        curl -fsSL https://fnm.vercel.app/install | bash -s -- ${FNM_ARGS[@]+"${FNM_ARGS[@]}"}
+        FNM_ZIP=fnm-linux.zip
+        if [[ "$(machine_arch)" == arm64 ]]; then FNM_ZIP=fnm-arm64.zip; fi
+        curl -fsSL -o "$WORK/$FNM_ZIP" "https://github.com/Schniz/fnm/releases/latest/download/$FNM_ZIP"
+        unzip -q "$WORK/$FNM_ZIP" -d "$WORK"
+        # Earlier releases left it in ~/.fnm where that folder was there.
+        if [[ -d "$HOME/.fnm" ]]; then FNM_HOME="$HOME/.fnm"; fi
+        put_bin "$WORK/fnm" "$FNM_HOME/fnm"
+        hash -r
     fi
 
     RC="$(rc_file)"
     FNM_BIN_DIR="$(dirname "$(command -v fnm)")"
-    if is_macos; then
+    FNM_SHELL="$(basename "${RC:-.zshrc}" | sed 's/^\.//;s/rc$//')"
+    if is_macos || [[ -z "$RC" ]]; then
         if [[ -z "$RC" ]] || ! grep -qs 'fnm env' "$RC"; then
             echo ""
             echo "  Add to your shell rc file (~/.bashrc or ~/.zshrc):"
             echo '    eval "$(fnm env --use-on-cd --shell zsh)"  # or --shell bash'
         fi
-    elif [[ -n "$RC" && "$FNM_BIN_DIR" == "$HOME"/* ]] && ! grep -qsE '(share/|\.)fnm' "$RC"; then
+    elif [[ "$FNM_BIN_DIR" == "$HOME"/* ]] && ! grep -qsE '(share/|\.)fnm' "$RC"; then
         install "adding fnm to $RC"
-        cat >>"$RC" <<EOF
-
-# fnm
-FNM_PATH="$FNM_BIN_DIR"
-if [ -d "\$FNM_PATH" ]; then
-  export PATH="\$FNM_PATH:\$PATH"
-  eval "\$(fnm env --use-on-cd --shell $(basename "$RC" | sed 's/^\.//;s/rc$//'))"
-fi
-EOF
+        rc_line "if [ -x \"$FNM_BIN_DIR/fnm\" ]; then export PATH=\"$FNM_BIN_DIR:\$PATH\"; eval \"\$(fnm env --use-on-cd --shell $FNM_SHELL)\"; fi"
     fi
+    close_record
 fi
 
 # ── byobu + tmux (Linux: byobu + configs; macOS: tmux only) ───────────────────
 if want "byobu"; then
     next "byobu + tmux"
+    open_record shell-byobu
 
     if is_linux; then
         PKGS=()
@@ -502,44 +661,16 @@ if want "byobu"; then
             pkg_install "${PKGS[@]}"
         fi
 
-        if [[ -d "$BYOBU_DIR" ]]; then
-            local_changed=0
-            for cfg in "${BYOBU_CONFIGS[@]}"; do
-                src="$SCRIPT_DIR/byobu/$cfg"
-                dst="$BYOBU_DIR/$cfg"
-                if [[ ! -f "$src" ]]; then
-                    continue
-                fi
-                if [[ -f "$dst" ]] && diff -q "$src" "$dst" &>/dev/null; then
-                    continue
-                fi
-                if [[ -f "$dst" ]]; then
-                    install "updating $cfg"
-                    keep_original "$dst" "$src"
-                else
-                    install "copying $cfg"
-                fi
-                cp "$src" "$dst"
-                local_changed=$((local_changed + 1))
-            done
-            if [[ $local_changed -eq 0 ]]; then
-                skip "byobu config already up to date"
-            fi
-        else
-            install "creating ~/.byobu/ with configs"
-            mkdir -p "$BYOBU_DIR"
-            for cfg in "${BYOBU_CONFIGS[@]}"; do
-                src="$SCRIPT_DIR/byobu/$cfg"
-                [[ -f "$src" ]] && cp "$src" "$BYOBU_DIR/$cfg"
-            done
-        fi
-
-        if [[ -f "$BYOBU_DIR/backend" ]] && grep -q "tmux" "$BYOBU_DIR/backend"; then
-            skip "byobu backend already set to tmux"
-        else
-            install "setting byobu backend to tmux"
-            echo "BYOBU_BACKEND=tmux" > "$BYOBU_DIR/backend"
-        fi
+        local_changed=0
+        for cfg in "${BYOBU_CONFIGS[@]}"; do
+            src="$SCRIPT_DIR/byobu/$cfg"
+            dst="$BYOBU_DIR/$cfg"
+            if cmp -s "$src" "$dst"; then continue; fi
+            install "copying $cfg"
+            put_file "$src" "$dst" 644
+            local_changed=$((local_changed + 1))
+        done
+        if [[ $local_changed -eq 0 ]]; then skip "byobu config already up to date"; fi
     fi
 
     if is_macos; then
@@ -550,11 +681,14 @@ if want "byobu"; then
             pkg_install tmux
         fi
     fi
+    close_record
 fi
 
 # ── git config ────────────────────────────────────────────────────────────────
 if want "git"; then
     next "git config"
+    open_record shell-git
+    ensure_cmd git
 
     if [[ -f "$HOME/.gitconfig" ]]; then
         skip "~/.gitconfig already exists (not overwriting)"
@@ -565,19 +699,19 @@ if want "git"; then
         fi
     else
         install "copying gitconfig.template -> ~/.gitconfig"
-        cp "$SCRIPT_DIR/gitconfig.template" "$HOME/.gitconfig"
+        put_file "$SCRIPT_DIR/gitconfig.template" "$HOME/.gitconfig" 644
         if github_ssh_works; then
-            git config --global 'url.git@github.com:.insteadOf' https://github.com/
+            edit_ours "$HOME/.gitconfig" git config --global 'url.git@github.com:.insteadOf' https://github.com/
             echo "  GitHub accepts your SSH key: GitHub addresses go over SSH"
         fi
     fi
 
     if [[ -n "${KICKSTART_USER_NAME:-}" ]]; then
-        git config --global user.name "$KICKSTART_USER_NAME"
+        git_set user.name "$KICKSTART_USER_NAME"
         echo "  git user.name = $KICKSTART_USER_NAME"
     fi
     if [[ -n "${KICKSTART_USER_EMAIL:-}" ]]; then
-        git config --global user.email "$KICKSTART_USER_EMAIL"
+        git_set user.email "$KICKSTART_USER_EMAIL"
         echo "  git user.email = $KICKSTART_USER_EMAIL"
     fi
     if [[ -z "${KICKSTART_USER_NAME:-}" && -z "${KICKSTART_USER_EMAIL:-}" ]]; then
@@ -595,8 +729,10 @@ if want "git"; then
     else
         install "installing git-lfs"
         pkg_install git-lfs
-        git lfs install
+        record setting git-lfs-filter off
+        edit_ours "$HOME/.gitconfig" git lfs install
     fi
+    close_record
 fi
 
 echo ""

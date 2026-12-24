@@ -76,6 +76,17 @@ WRITTEN="$KICKSTART_STATE_DIR/written"
 KICKSTART_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kickstart"
 RECORD=""
 
+# WORK is this run's own folder, gone at the end. A module with more to clean up defines on_exit.
+WORK="$(mktemp -d)"
+on_exit() { :; }
+finish() {
+    local rc=$?
+    on_exit || true
+    rm -rf "$WORK" || true
+    exit "$rc"
+}
+trap finish EXIT
+
 # refuse REASON: nothing was changed, and the program shows the reason.
 refuse() { error "$1"; exit 3; }
 
@@ -95,6 +106,7 @@ open_record() {
     [[ "$KICKSTART_STATE_DIR" == /* ]] || refuse "KICKSTART_STATE_DIR is not an absolute path. Nothing was changed."
     [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || refuse "KICKSTART_ID is not the name of an item. Nothing was changed."
     RECORD="$KICKSTART_STATE_DIR/items/$id"
+    KEEP=()
     # A list of things to delete counts only when nobody else could have written it.
     if [[ -e "$RECORD" && ! -O "$RECORD" ]]; then
         refuse "$RECORD belongs to another user. Nothing was changed."
@@ -151,16 +163,24 @@ record() {
 recorded_value() { awk -F'\t' -v w="$1" '$1 == "setting" && $2 == w { print $3 }' "$RECORD"; }
 
 file_sha256() {
-    { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1" 2>/dev/null; } | cut -d' ' -f1
+    { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1" 2>/dev/null || true; } | cut -d' ' -f1
 }
 
-# file_id FILE: a link counts by where it points to.
-file_id() { if [[ -L "$1" ]]; then echo "link:$(readlink "$1")"; else file_sha256 "$1"; fi; }
+# file_id PATH: a link counts by where it points to, a folder by its files.
+file_id() {
+    if [[ -L "$1" ]]; then
+        echo "link:$(readlink "$1")"
+    elif [[ -d "$1" ]]; then
+        echo "dir:$(cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort | cksum)"
+    else
+        file_sha256 "$1"
+    fi
+}
 
 # note_written FILE [ID]: call it before writing content of kickstart's own.
 note_written() {
     local id="${2:-}"
-    [[ -n "$RECORD" ]] || return 0
+    has_record || return 0
     [[ -n "$id" ]] || id="$(file_id "$1")"
     touch_state "$WRITTEN"
     is_noted "$1" "$id" || printf '%s\t%s\n' "$id" "$1" >>"$WRITTEN"
@@ -175,11 +195,13 @@ forget_written() {
     if [[ -n "$rest" ]]; then printf '%s\n' "$rest" >"$WRITTEN"; else rm -f "$WRITTEN"; fi
 }
 
-# is_ours FILE REF...: FILE is exactly what kickstart wrote. REF is a shipped file or a sha256.
-is_ours() {
+# is_ours FILE REF...: FILE is exactly what kickstart wrote.
+is_ours() { is_noted "$1" || is_one_of "$@"; }
+
+# is_one_of FILE REF...: REF is a shipped file or a sha256.
+is_one_of() {
     local file="$1" ref sha
     shift
-    if is_noted "$file"; then return 0; fi
     [[ -f "$file" ]] || return 1
     sha="$(file_sha256 "$file")"
     for ref in "$@"; do
@@ -210,16 +232,16 @@ move_aside() {
 keep_original() {
     local file="$1" bak="$1.bak-kickstart" to
     shift
-    [[ -f "$file" ]] || return 0
+    [[ -f "$file" || -L "$file" ]] || return 0
     if is_ours "$file" "$@"; then return 0; fi
-    if [[ ! -f "$bak" ]] && ! recorded file "$file" -; then
+    if [[ ! -e "$bak" && ! -L "$bak" ]] && ! recorded file "$file" -; then
         # In two steps, so that a copy cut short is never taken for the original.
-        as_owner "$file" cp -p "$file" "$bak.new"
+        as_owner "$file" cp -pP "$file" "$bak.new"
         as_owner "$file" mv "$bak.new" "$bak"
         echo "  backup: $bak"
     elif ! cmp -s "$file" "$bak"; then
         to="$(dated_name "$file")"
-        as_owner "$file" cp -p "$file" "$to"
+        as_owner "$file" cp -pP "$file" "$to"
         echo "  backup: $to"
     fi
 }
@@ -231,7 +253,7 @@ record_file() {
     make_dir "$(dirname "$file")"
     # A copy of kickstart's own file, made by v1.11.0 on its second run, is nobody's original.
     if [[ -f "$file.bak-kickstart" ]] && is_ours "$file.bak-kickstart" "$@"; then as_owner "$file" rm -f "$file.bak-kickstart"; fi
-    if [[ -f "$file.bak-kickstart" ]] || { [[ -f "$file" ]] && ! is_ours "$file" "$@"; }; then bak="$file.bak-kickstart"; fi
+    if [[ -f "$file.bak-kickstart" ]] || { [[ -f "$file" || -L "$file" ]] && ! is_ours "$file" "$@"; }; then bak="$file.bak-kickstart"; fi
     record file "$file" "$bak"
     keep_original "$file" "$@"
 }
@@ -242,13 +264,36 @@ put_file() {
     shift 3
     record_file "$file" "$src" "$@"
     note_written "$file" "$(file_sha256 "$src")"
+    # The user's link goes, not what it points to.
+    if [[ -L "$file" ]]; then as_owner "$file" rm -f "$file"; fi
     # "install" is a message helper in this file, env finds the real one.
     as_owner "$file" env install -m "$mode" "$src" "$file"
 }
 
+# put_own SOURCE FILE MODE: for a name that only kickstart uses. Without a record, what is there
+# comes from an earlier release and is nobody's original.
+put_own() {
+    if [[ -z "$RECORD" ]]; then
+        make_dir "$(dirname "$2")"
+        as_owner "$2" env install -m "$3" "$1" "$2"
+        return
+    fi
+    if ! recorded file "$2"; then
+        make_dir "$(dirname "$2")"
+        record file "$2" -
+        if [[ -e "$2" ]]; then note_written "$2"; fi
+    fi
+    put_file "$@"
+}
+
+# put_bin SOURCE FILE: a program. An update without a record replaces what v1.12.0 installed.
+put_bin() {
+    if [[ -n "$RECORD" ]]; then put_file "$1" "$2" 755; else put_own "$1" "$2" 755; fi
+}
+
 # put_link TARGET LINK
 put_link() {
-    record_file "$2"
+    if [[ -n "$RECORD" ]]; then record_file "$2"; fi
     note_written "$2" "link:$1"
     as_owner "$2" ln -sfn "$1" "$2"
 }
@@ -258,16 +303,44 @@ make_dir() {
     [[ -d "$1" ]] && return 0
     make_dir "$(dirname "$1")"
     record dir "$1"
-    as_owner "$1" mkdir "$1"
+    if [[ -w "$(dirname "$1")" ]]; then mkdir "$1"; else as_root mkdir -m 755 "$1"; fi
+}
+
+# record_tree DIR: for a whole folder that kickstart puts there, such as a clone.
+record_tree() {
+    make_dir "$(dirname "$1")"
+    record dir "$1"
+}
+
+# drop_tree DIR: takes it back with all that is in it, so only for one no user works in.
+drop_tree() {
+    if ! recorded dir "$1" || [[ ! -d "$1" ]]; then return 0; fi
+    remove "removing $1"
+    as_owner "$1" rm -rf "$1"
+}
+
+# save_edited FILE BASE: a list of the user's inside such a folder outlives it as BASE.bak-<date>.
+save_edited() {
+    local to
+    if [[ ! -f "$1" ]] || is_noted "$1"; then return 0; fi
+    to="$(dated_name "$2")"
+    as_owner "$2" cp -p "$1" "$to"
+    remove "your changes in $1 are kept in $to"
+}
+
+# edit_ours FILE COMMAND...: a command of kickstart's that edits FILE does not make it the user's.
+edit_ours() {
+    local file="$1" ours=false rc=0
+    shift
+    if is_noted "$file"; then ours=true; fi
+    "$@" || rc=$?
+    if [[ "$ours" == true ]]; then note_written "$file"; fi
+    return "$rc"
 }
 
 # rewrite FILE NEW: the content only, FILE may be a link into the user's dotfiles.
-rewrite() {
-    local ours=false
-    if is_noted "$1"; then ours=true; fi
-    if [[ -w "$1" ]]; then cat "$2" >"$1"; else as_root tee "$1" <"$2" >/dev/null || return 1; fi
-    if [[ "$ours" == true ]]; then note_written "$1"; fi
-}
+rewrite() { edit_ours "$1" write_into "$1" "$2"; }
+write_into() { if [[ -w "$1" ]]; then cat "$2" >"$1"; else as_root tee "$1" <"$2" >/dev/null; fi; }
 
 # add_line FILE TEXT: at the end of a file that is there already; one that has the line keeps it.
 add_line() {
@@ -324,18 +397,33 @@ remove_ours() {
 # undo_setting WHAT OLD: a module that records settings brings its own.
 undo_setting() { error "nothing here can set $1 back to $2"; return 1; }
 
+# KEEP: files and packages that uninstall leaves, because the user works with them by now.
+KEEP=()
+is_kept() {
+    local k
+    for k in ${KEEP[@]+"${KEEP[@]}"}; do [[ "$k" == "$1" ]] && return 0; done
+    return 1
+}
+
 undo_file() {
     local file="$1" bak="$2"
-    if [[ "$bak" != - ]]; then
+    if is_kept "$file"; then
+        skip "$file has changes of your own, left as it is"
+    elif file_in_other_record "$file"; then
+        echo "  $file stays, another item of kickstart uses it"
+        return 0
+    elif [[ "$bak" != - ]]; then
         # The copy comes before the change, so without one FILE is still the user's.
-        if [[ -f "$bak" ]]; then
+        if [[ -e "$bak" || -L "$bak" ]]; then
             if ! is_ours "$file" && ! cmp -s "$file" "$bak"; then move_aside "$file" || return 1; fi
+            # mv would put the copy inside a folder that is still there.
+            if [[ -d "$file" ]]; then as_owner "$file" rm -rf "$file" || return 1; fi
             as_owner "$file" mv "$bak" "$file" || return 1
             remove "$file: your original is back"
         fi
     elif [[ -e "$file" || -L "$file" ]]; then
         if is_ours "$file"; then
-            as_owner "$file" rm -f "$file" || return 1
+            as_owner "$file" rm -rf "$file" || return 1
             remove "$file removed"
         else
             move_aside "$file" || return 1
@@ -347,8 +435,9 @@ undo_file() {
 # undo_recorded: takes back every line, the last change first, and then drops the record.
 # What fails stays recorded, so that uninstall can be run again.
 undo_recorded() {
-    local type a b failed=false packages=false
+    local type a b failed=false
     has_record || return 0
+    [[ -s "$RECORD" ]] || skip "it was on this machine before kickstart, left as it is"
     while IFS=$'\t' read -r type a b <&3; do
         case "$type" in
             file) undo_file "$a" "$b" || failed=true ;;
@@ -356,19 +445,55 @@ undo_recorded() {
             unit) as_root systemctl disable --now "$a" 2>/dev/null || true ;;
             dir) as_owner "$a" rmdir "$a" 2>/dev/null || true ;;
             setting) undo_setting "$a" "$b" || failed=true ;;
-            package)
-                # Together, or apt would refuse to take one that another one still needs.
-                [[ "$packages" == false ]] || continue
-                packages=true
-                undo_packages || failed=true ;;
         esac
     done 3< <(awk '{ l[NR] = $0 } END { for (i = NR; i; i--) print l[i] }' "$RECORD")
+    # Last, a setting may need its program; and together, or apt would refuse one that another needs.
+    undo_packages || failed=true
     if [[ "$failed" == true ]]; then
         error "not everything could be taken back; what is left is in $RECORD, so uninstall can be run again"
         return 1
     fi
     rm -f "$RECORD"
     rmdir "$KICKSTART_STATE_DIR/items" "$KICKSTART_STATE_DIR" 2>/dev/null || true
+}
+
+# ── GNOME settings ────────────────────────────────────────────────────────────
+# apply_gsettings "SCHEMA KEY VALUE"...: records the values from before. When all of them are
+# kickstart's already, a release that kept no record set them, and the old ones are not known.
+apply_gsettings() {
+    local s schema key value now same=0 known=true
+    if ! has_record; then
+        for s in "$@"; do
+            read -r schema key value <<<"$s"
+            if [[ "$(gsettings get "$schema" "$key")" == "$value" ]]; then same=$((same + 1)); fi
+        done
+        if [[ "$same" == "$#" ]]; then known=false; fi
+    fi
+    for s in "$@"; do
+        read -r schema key value <<<"$s"
+        now="$(gsettings get "$schema" "$key")"
+        if [[ "$known" == false ]]; then now=unknown; fi
+        record setting "$schema $key" "$now"
+        gsettings set "$schema" "$key" "$value"
+    done
+}
+
+# undo_gsetting "SCHEMA KEY" OLD "SCHEMA KEY VALUE"...: for an unknown one the system's default,
+# unless the user has changed it since.
+undo_gsetting() {
+    local schema key s old="$2"
+    read -r schema key <<<"$1"
+    if [[ "$old" != unknown ]]; then
+        gsettings set "$schema" "$key" "$old" || return 1
+        echo "  $key: $old"
+        return 0
+    fi
+    shift 2
+    for s in "$@"; do
+        [[ "$s" == "$schema $key $(gsettings get "$schema" "$key")" ]] || continue
+        gsettings reset "$schema" "$key" || return 1
+        echo "  $key: default of the system"
+    done
 }
 
 # keep_template SOURCE [NAME]: prints a path that is still there after the menu has closed.
@@ -398,18 +523,37 @@ other_record() {
     return 1
 }
 
+file_in_other_record() {
+    local f
+    for f in "$KICKSTART_STATE_DIR"/items/*; do
+        [[ "$f" != "$RECORD" && -f "$f" ]] || continue
+        if FILE="$1" awk -F'\t' '$1 == "file" && $2 == ENVIRON["FILE"] { hit = 1 } END { exit !hit }' "$f"; then return 0; fi
+    done
+    return 1
+}
+
 # apt_get ARGS...: apt's own words stay, and the summary gets one line.
 apt_get() { as_root apt-get "$@" || { error "apt-get $* failed, see the lines above"; return 1; }; }
 
 # apt_install NAME|FILE.deb...: records what is new, dependencies too, as apt itself plans it.
+# What Ubuntu cannot run without is not recorded, apt would refuse to remove it.
 apt_install() {
-    local p
+    local p plan new vital
     apt_get update -qq
     for p in "$@"; do
         if apt_installed "$p" && other_record apt "$p" >/dev/null; then record package apt "$p"; fi
     done
-    while read -r p; do record package apt "$p"; done \
-        < <(apt-get -s install -y "$@" 2>/dev/null | awk '$1 == "Inst" && $3 !~ /^\[/ { print $2 }')
+    if ! plan="$(apt-get -s install -y "$@" 2>&1)"; then
+        echo "$plan" >&2
+        error "apt cannot install $*, see the lines above"
+        return 1
+    fi
+    new="$(awk '$1 == "Inst" && $3 !~ /^\[/ { print $2 }' <<<"$plan")"
+    vital="$(xargs apt-cache show --no-all-versions <<<"$new" 2>/dev/null \
+        | awk '$1 == "Package:" { p = $2 } /^(Essential|Protected|Important): yes/ { print p }')" || true
+    for p in $new; do
+        grep -qxF -- "$p" <<<"$vital" || record package apt "$p"
+    done
     apt_get install -y "$@"
 }
 
@@ -428,15 +572,22 @@ brew_install() {
 pkg_install() { if is_macos; then brew_install brew "$@"; else apt_install "$@"; fi; }
 cask_install() { brew_install cask "$@"; }
 
-# would_go PACKAGE...: everything apt would remove with them.
-would_go() { apt-get -s remove "$@" 2>/dev/null | awk '$1 == "Remv" { print $2 }'; }
+# would_go PACKAGE...: everything apt would remove with them; "Ubuntu" when apt refuses because
+# the system needs one. An apt that is broken altogether has to fail at the removal, not here.
+would_go() {
+    local plan
+    plan="$(apt-get -s -y remove "$@" 2>/dev/null)" || { if apt-get -s check &>/dev/null; then echo Ubuntu; fi; return 0; }
+    awk '$1 == "Remv" { print $2 }' <<<"$plan"
+}
 
 # undo_packages: the recorded ones, except what another item uses or something else needs.
 undo_packages() {
-    local kind name p others mine=() go=()
+    local kind name p others needed mine=() stay go
     while IFS=$'\t' read -r _ kind name <&4; do
         if other_record "$kind" "$name" >/dev/null; then
             echo "  $name stays, another item of kickstart uses it"
+        elif is_kept "$name"; then
+            echo "  $name stays, it is in use"
         elif [[ "$kind" == brew ]]; then
             brew_remove "$name" || return 1
         elif [[ "$kind" == cask ]]; then
@@ -445,33 +596,65 @@ undo_packages() {
             mine+=("$name")
         fi
     done 4< <(grep '^package' "$RECORD")
-    [[ ${#mine[@]} -gt 0 ]] || return 0
     # apt would also take whatever was put on top of them since, and that is not kickstart's.
-    not_mine() { would_go "$@" | grep -vxF -f <(printf '%s\n' "${mine[@]}") | xargs || true; }
-    if [[ -z "$(not_mine "${mine[@]}")" ]]; then
-        go=("${mine[@]}")
-    else
+    while [[ ${#mine[@]} -gt 0 ]]; do
+        others="$(would_go "${mine[@]}" | grep -vxF -f <(printf '%s\n' "${mine[@]}") | xargs)" || true
+        [[ -n "$others" ]] || break
+        needed="$(needed_by "$others")"
+        stay=() go=()
         for p in "${mine[@]}"; do
-            others="$(not_mine "$p")"
-            if [[ -z "$others" ]]; then
-                go+=("$p")
-            else
-                echo "  $p stays, needed by: $others"
-                hand_over "$p"
-            fi
+            if grep -qxF -- "$p" <<<"$needed"; then stay+=("$p"); else go+=("$p"); fi
         done
-    fi
-    [[ ${#go[@]} -gt 0 ]] || return 0
-    remove "removing ${go[*]}"
-    apt_get remove -y "${go[@]}"
+        # No dependency explains it, so nothing is forced.
+        if [[ ${#stay[@]} -eq 0 ]]; then stay=("${mine[@]}") go=(); fi
+        echo "  stays, needed by $others: ${stay[*]}"
+        hand_over "$others" "${stay[@]}"
+        mine=(${go[@]+"${go[@]}"})
+    done
+    [[ ${#mine[@]} -gt 0 ]] || return 0
+    remove "removing ${mine[*]}"
+    apt_get remove -y "${mine[@]}"
 }
 
-# hand_over PACKAGE: it stays because of another item, so that one takes it back later.
+# needed_by "PACKAGE...": they and all that they depend on, one per line; "Ubuntu" is what the system
+# cannot run without. A dependency can name a package, or something that other packages provide.
+needed_by() {
+    dpkg-query -W -f='${db:Status-Status}\t${Package}\t${Pre-Depends}, ${Depends}\t${Provides}\t${Essential}${Protected}${Important}\n' \
+        | awk -F'\t' -v want="$1" '
+            function name(s) { sub(/^ +/, "", s); sub(/[ :(].*/, "", s); return s }
+            $1 != "installed" { next }
+            {
+                deps[$2] = $3
+                if ($5 ~ /yes/) vital = vital " " $2
+                k = split($4, p, ",")
+                for (i = 1; i <= k; i++) by[name(p[i])] = by[name(p[i])] " " $2
+            }
+            END {
+                n = split(want == "Ubuntu" ? vital : want, todo, " ")
+                for (i = 1; i <= n; i++) {
+                    if (seen[todo[i]]++) continue
+                    print todo[i]
+                    groups = split(deps[todo[i]], group, ",")
+                    for (g = 1; g <= groups; g++) {
+                        real = 0
+                        k = split(group[g], alt, "|")
+                        for (a = 1; a <= k; a++) if (name(alt[a]) in deps) { todo[++n] = name(alt[a]); real = 1 }
+                        for (a = 1; a <= k && !real; a++) {
+                            m = split(by[name(alt[a])], p, " ")
+                            for (b = 1; b <= m; b++) todo[++n] = p[b]
+                        }
+                    }
+                }
+            }'
+}
+
+# hand_over "OTHERS" PACKAGE...: they stay because of another item, so that one takes them back later.
 hand_over() {
-    local q heir
-    for q in $(would_go "$1"); do
+    local q heir others="$1"
+    shift
+    for q in $others; do
         heir="$(other_record apt "$q")" || continue
-        printf 'package\tapt\t%s\n' "$1" | as_owner "$heir" tee -a "$heir" >/dev/null
+        printf 'package\tapt\t%s\n' "$@" | as_owner "$heir" tee -a "$heir" >/dev/null
         return 0
     done
 }

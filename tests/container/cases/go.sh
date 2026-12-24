@@ -13,7 +13,7 @@ STUB
 }
 
 echo "--- install, again, uninstall"
-ok module $G; has "checksum ok"; /usr/local/go/bin/go version; compgen -G "/usr/local/*kickstart*" && fail "leftovers"
+need curl; snapshot before; ok module $G; has "checksum ok"; /usr/local/go/bin/go version; compgen -G "/usr/local/*kickstart*" && fail "leftovers"
 ok module $G; has "already installed (/usr/local/go/bin/go)"
 
 echo "--- a wrong checksum, a build for another machine and no answer leave the present Go alone"
@@ -23,9 +23,11 @@ printf '#!/bin/bash\nexit 22\n' >/usr/local/bin/curl; ko module $G --update; has
 arm; ko module $G --update; has "linux-arm64.tar.gz"; has "Nothing was changed"; [[ -f /usr/local/go/mark ]] || fail "go was replaced"; rm /usr/local/bin/uname
 compgen -G "/usr/local/*kickstart*" && fail "leftovers"
 ok module $G --update; [[ ! -f /usr/local/go/mark ]] || fail "not updated"
-ok module $G --uninstall; [[ ! -e /usr/local/go ]] || fail "go left"
+ok module $G --uninstall; [[ ! -e /usr/local/go ]] || fail "go left"; snapshot after; same before after
+ok last_module $G; ok module $G --update; ok module $G --uninstall; rm -r /home/dev/.config/go; snapshot after; same before after
 
 echo "--- with the distribution's Go"
 need golang-go; ok module $G; has "/usr/bin/go"; lacks "/usr/local/go/bin/go"
 ok module $G --update; has 'on your PATH is still /usr/bin/go'
+ok module $G --uninstall; [[ ! -e /usr/local/go ]] && command -v go >/dev/null || fail "not only kickstart's Go went"
 echo "all good"

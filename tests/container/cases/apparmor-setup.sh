@@ -56,12 +56,31 @@ file_has /etc/apparmor.d/nvidia_modprobe "profile nvidia_modprobe {"
 [[ "$(unconfined)" == "$stubs" ]] || fail "auto-enforce changed the stubs"
 $remind --complain >/dev/null
 posts_are_json
+sed -i 's/^AUTO_ENFORCE=.*/AUTO_ENFORCE="0"/' $remind
 
 echo "== uninstall"
 setup --uninstall || { cat /tmp/out; fail "uninstall failed"; }
-[[ ! -e $state ]] || fail "$state is still there"
+[[ ! -e $state && ! -e /var/lib/kickstart ]] || fail "$state or the record is still there"
 snapshot after
 same before after
+
+echo "== a machine set up by v1.12.0: uninstall, and an update in between"
+for u in "" --update; do
+    bash /old/v1.12.0/modules/apparmor/setup.sh "$hook" >/tmp/out 2>&1 || { cat /tmp/out; fail "v1.12.0 failed"; }
+    [[ -z "$u" ]] || setup $u || { cat /tmp/out; fail "update failed"; }
+    setup --uninstall || { cat /tmp/out; fail "uninstall failed"; }
+    [[ ! -e $state ]] || fail "$state of v1.12.0 is still there"
+    snapshot after; same before after
+done
+
+echo "== overrides of the user's come back; apparmor-utils goes when kickstart brought it"
+echo '# mine' >/etc/apparmor.d/local/desktop-icons-ng
+apt-get purge -y -qq apparmor-utils >/dev/null 2>&1; apt-get autoremove --purge -y -qq >/dev/null 2>&1; snapshot own
+setup "$hook" || { cat /tmp/out; fail "setup failed"; }
+file_has /etc/apparmor.d/local/desktop-icons-ng pivot_root
+setup --uninstall || { cat /tmp/out; fail "uninstall failed"; }
+snapshot after; same own after "$KEPT_BY_APT"
+need apparmor-utils; rm /etc/apparmor.d/local/desktop-icons-ng
 
 echo "== a profile edited while learning keeps the edit; one the user disabled stays disabled"
 ln -s /etc/apparmor.d/plasmashell /etc/apparmor.d/disable/plasmashell

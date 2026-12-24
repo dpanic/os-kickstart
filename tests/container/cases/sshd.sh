@@ -63,7 +63,7 @@ by_key 2222 dev || fail "the key does not work"
 ! by_password 2222 || fail "the password still works"
 ! by_key 2222 dev /root/other 2>/dev/null || fail "any key works"
 snapshot once; ok module sshd/setup.sh; snapshot twice; same once twice
-same before twice '00-kickstart.conf'
+same before twice '00-kickstart.conf|/state/kickstart/'
 ok module sshd/setup.sh --uninstall; snapshot after; same before after
 by_password 2222 || fail "the password does not work after uninstall"
 ok module sshd/setup.sh --uninstall; has "nothing to revert"
@@ -77,13 +77,26 @@ effective "permitrootlogin (without|prohibit)-password"
 ok module sshd/setup.sh; [[ $(grep -c Include /etc/ssh/sshd_config) == 1 ]] || fail "Include added twice"
 ok module sshd/setup.sh --uninstall; snapshot after; same before after
 
+echo "--- edits in kickstart's file are kept as a copy; no folder for it, before and after"
+fresh; give_key; rm -r $D; snapshot before
+ok module sshd/setup.sh; echo '# my note' >>$D/00-kickstart.conf
+ok module sshd/setup.sh --uninstall; grep -q 'my note' $D/00-kickstart.conf.bak-* || fail "the edit is lost"
+rm $D/00-kickstart.conf.bak-*; snapshot after; same before after
+fresh; give_key; rm -r $D; ok module sshd/setup.sh; ok module sshd/setup.sh --uninstall; [[ ! -e $D ]] || fail "$D is left"
+
+echo "--- a machine set up by v1.12.0: uninstall, also with a second install in between"
+for again in "" yes; do
+    fresh; give_key; snapshot before; ok last_module sshd/setup.sh; [[ -z "$again" ]] || ok module sshd/setup.sh
+    ok module sshd/setup.sh --uninstall; snapshot after; same before after; by_password 22 || fail "the password does not work after uninstall"
+done
+
 echo "--- a Match block of the user keeps passwords for some: said, not hidden"
 fresh; give_key; printf 'Match User root\n  PasswordAuthentication yes\n' >>/etc/ssh/sshd_config
 ok module sshd/setup.sh; has "password login is off, except for"; lacks "password login off, checked"
 
 echo "--- a failed restart is reported and undone"
 fresh; give_key; snapshot before; touch /tmp/restart-fails
-ko module sshd/setup.sh; has "sshd did not restart"; lacks "password login off"
+ko module sshd/setup.sh; [[ "$(grep ERROR <<<"$OUT" | tail -n 1)" == *"did not restart"* ]] || fail "the last error is not the reason"; has "sshd did not restart"; lacks "password login off"
 snapshot after; same before after; by_password 22 || fail "the old settings are not back"
 
 echo "--- from v1.11.0 with a good backup"

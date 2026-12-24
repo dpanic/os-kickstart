@@ -29,6 +29,7 @@ case "$A" in
     byobu | tmux) pkg_install "$A" ;;
     git-lfs) ensure_cmd git; pkg_install git-lfs ;;
     git) ensure_cmd git ;;
+    init) pkg_install systemd-sysv ;;
     own) ensure_cmd curl; put_file /tmp/ours-own "$HOME/.fakerc" 600 ;;
     tab) put_file /tmp/ours-tab "/etc/a"$'\t'"b" 644 ;;
 esac
@@ -52,7 +53,8 @@ diff /tmp/want $I/a || fail "the record is not what the contract says"
 ok module $F --uninstall; rm /etc/hosts.fake /etc/fake.lines
 
 echo "--- twice: nothing is recorded twice, and uninstall is exact"
-fresh; snapshot before; ok module $F; cp $I/a /tmp/once; ok module $F; diff /tmp/once $I/a || fail "the second run changed the record"
+fresh; snapshot before; ok module $F; cp $I/a /tmp/once
+apt-get purge -y -qq ncdu >/dev/null; ok module $F; command -v ncdu >/dev/null; diff /tmp/once $I/a || fail "the second run changed the record"
 [[ "$(cat /tmp/setting)" == grey ]]; ok module $F --uninstall; snapshot after; same before after
 [[ "$(cat /tmp/setting)" == blue && ! -e $R && ! -e /etc/fake ]] || fail "setting, state or folder left"
 ok module $F --uninstall; has "the old way"; snapshot after; same before after
@@ -75,6 +77,13 @@ echo own >/home/dev/.fakerc; chown dev: /home/dev/.fakerc; ok module $F; echo 'm
 [[ "$(cat /home/dev/.fakerc)" == own ]] && grep -q 'my edit' /home/dev/.fakerc.bak-2* || fail "the original or the edit is lost"
 rm /home/dev/.fakerc*; snapshot after; same before after
 
+echo "--- a link of the user's comes back, and what it points to is never written"
+for to in dotfile nowhere; do
+    as_dev "echo mine >~/dotfile; ln -sfn ~/$to ~/.fakerc"; snapshot linked
+    ok module $F; [[ ! -L /home/dev/.fakerc ]] || fail "still the link"; ok module $F --uninstall; snapshot after; same linked after
+done
+rm /home/dev/.fakerc /home/dev/dotfile
+
 echo "--- what cannot be taken back stays in the record"
 ok module $F; printf '#!/bin/bash\n[[ "$1" == remove ]] && exit 100\nexec /usr/bin/apt-get "$@"\n' >/usr/local/bin/apt-get; chmod +x /usr/local/bin/apt-get
 ko module $F --uninstall; has "uninstall can be run again"; [[ -f $I/a ]] || fail "the record is gone"
@@ -87,8 +96,15 @@ ok module $F byobu; ok module $F tmux; [[ -f $I/tmux ]]; ok module $F byobu --un
 ok module $F git; ok module $F git-lfs; grep -q $'apt\tgit$' $I/git-lfs || fail "git-lfs does not say that it uses git"
 ok module $F git --uninstall; has "git stays"; command -v git-lfs >/dev/null || fail "git-lfs went with git"
 ok module $F git-lfs --uninstall; snapshot after; same before after "$KEPT_BY_APT"
-ok module $F git; apt-get install -y -qq git-lfs >/dev/null 2>&1; ok module $F git --uninstall; has "git stays, needed by: git-lfs"; command -v git-lfs >/dev/null || fail "the user's git-lfs went too"
-apt-get autoremove --purge -y -qq git-lfs git >/dev/null 2>&1
+ok module $F git; apt-get install -y -qq git-lfs >/dev/null 2>&1; ok module $F git --uninstall; grep -qE "stays, needed by git-lfs: (.* )?git( |$)" <<<"$OUT" || fail "git does not stay"; command -v git-lfs >/dev/null || fail "the user's git-lfs went too"
+apt-get autoremove --purge -y -qq git-lfs git >/dev/null 2>&1; snapshot before
+ok module $F tmux; ok module $F byobu; ok module $F tmux --uninstall; has "stays, needed by byobu: "; command -v tmux >/dev/null || fail "tmux went"; ok module $F byobu --uninstall; snapshot after; same before after "$KEPT_BY_APT"
+
+if grep -q 26.04 /etc/os-release; then
+    echo "--- a package that Ubuntu marks as protected stays, with what it needs"
+    ok module $F init; grep -q $'apt\tsystemd-sysv$' $I/init && fail "it is on the list to remove"
+    ok module $F init --uninstall; has "stays, needed by"; command -v init >/dev/null || fail "init is gone"
+fi
 
 echo "--- update without a record, and refusals"
 ok module $F own --update; [[ ! -e $R ]] || fail "half a record hides that an older release was here"; rm /home/dev/.fakerc

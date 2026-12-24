@@ -42,15 +42,18 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+: "${KICKSTART_STATE_DIR:=/var/lib/kickstart}"
+source "$SCRIPT_DIR/../lib.sh"
+
 # Parse flags and positional args
 WEBHOOK_URL=""
-MODE=""
 AUTO_ENFORCE=0
 DOCKER_SAFE="${DOCKER_SAFE:-1}"
-for arg in "$@"; do
+parse_update_flag "$@"
+open_record apparmor
+for arg in ${_CLEAN_ARGS[@]+"${_CLEAN_ARGS[@]}"}; do
     case "$arg" in
-        --uninstall)      MODE="uninstall" ;;
-        --update)         MODE="update" ;;
         --auto-enforce)   AUTO_ENFORCE=1 ;;
         --no-docker-safe) DOCKER_SAFE=0 ;;
         *)                WEBHOOK_URL="$arg" ;;
@@ -58,7 +61,6 @@ for arg in "$@"; do
 done
 
 LEARNING_DAYS=30
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="/var/lib/apparmor-setup"
 RECORD_DIR="$STATE_DIR/profiles"        # written by profiles.py
 WEBHOOK_FILE="$STATE_DIR/webhook-url"
@@ -108,10 +110,21 @@ disable_runtime_profiles() {
     done
 }
 
+LOCAL_DIR=/etc/apparmor.d/local
+LOCAL_APPS=(desktop-icons-ng libreoffice-soffice libreoffice-soffice.bin)
+
+# put_override SOURCE APP: into the file the package made for it. One that an earlier release filled
+# has no known original, and the profile does not load without the file, so that one stays.
+put_override() {
+    local file="$LOCAL_DIR/$2"
+    [[ -f "$file" ]] || return 0
+    if cmp -s "$1" "$file" && ! recorded file "$file"; then return 0; fi
+    put_file "$1" "$file" 644
+}
+
 # Fill the local overrides of the desktop profiles, where they exist, so bwrap works under them
 write_local_overrides() {
-    local app
-    cat << 'EOF' > /etc/apparmor.d/local/bwrap-userns-rules
+    cat << 'EOF' > "$WORK/bwrap"
   capability,
   network,
   unix,
@@ -141,11 +154,7 @@ write_local_overrides() {
   owner @{HOME}/.local/share/gvfs-metadata/** r,
 EOF
 
-    if [[ -f /etc/apparmor.d/local/desktop-icons-ng ]]; then
-        cat /etc/apparmor.d/local/bwrap-userns-rules > /etc/apparmor.d/local/desktop-icons-ng
-    fi
-
-    cat << 'EOF' > /etc/apparmor.d/local/bwrap-userns-rules-lo
+    cat << 'EOF' > "$WORK/bwrap-lo"
   capability,
   network,
   unix,
@@ -175,14 +184,10 @@ EOF
   owner @{HOME}/.local/share/gvfs-metadata/** r,
 EOF
 
-    for app in libreoffice-soffice libreoffice-soffice.bin; do
-        if [[ -f "/etc/apparmor.d/local/$app" ]]; then
-            cat /etc/apparmor.d/local/bwrap-userns-rules-lo > "/etc/apparmor.d/local/$app"
-        fi
-    done
-    rm -f /etc/apparmor.d/local/bwrap-userns-rules /etc/apparmor.d/local/bwrap-userns-rules-lo
+    put_override "$WORK/bwrap" desktop-icons-ng
+    put_override "$WORK/bwrap-lo" libreoffice-soffice
+    put_override "$WORK/bwrap-lo" libreoffice-soffice.bin
 }
-
 
 profiles() { python3 "$SCRIPT_DIR/profiles.py" "$@"; }
 
@@ -249,7 +254,7 @@ for name, mode in profiles.items():
 
 # ── Uninstall ────────────────────────────────────────────────────────────────
 
-if [[ "$MODE" == "uninstall" ]]; then
+if [[ "$UNINSTALL" == true ]]; then
     echo "=== AppArmor -- Revert ==="
     echo ""
     echo "[1/3] Putting the profiles that learned back into enforce..."
@@ -268,10 +273,20 @@ if [[ "$MODE" == "uninstall" ]]; then
     done
 
     echo "[2/3] Removing reminder script and timer..."
-    systemctl disable apparmor-enforce.timer 2>/dev/null || true
-    systemctl stop apparmor-enforce.timer 2>/dev/null || true
-    rm -f "$SERVICE_PATH" "$TIMER_PATH" "$SCRIPT_PATH"
-    rm -rf "$STATE_DIR"
+    if has_record; then
+        _overrides=()
+        for _p in "${LOCAL_APPS[@]}"; do
+            if recorded file "$LOCAL_DIR/$_p" && [[ -f "/etc/apparmor.d/$_p" && ! -e "$DISABLE_DIR/$_p" ]]; then _overrides+=("$_p"); fi
+        done
+        drop_tree "$STATE_DIR"
+        undo_recorded
+        for _p in ${_overrides[@]+"${_overrides[@]}"}; do echo "reload /etc/apparmor.d/$_p"; done | reload_profiles
+    else
+        systemctl disable apparmor-enforce.timer 2>/dev/null || true
+        systemctl stop apparmor-enforce.timer 2>/dev/null || true
+        rm -f "$SERVICE_PATH" "$TIMER_PATH" "$SCRIPT_PATH"
+        rm -rf "$STATE_DIR"
+    fi
     systemctl daemon-reload
     echo "  done."
 
@@ -318,6 +333,7 @@ echo "  Webhook: $(cut -d/ -f1-3 <<< "$WEBHOOK_URL")/..."
 echo ""
 
 # The address lets anyone post to the channel, so only root may read it
+if [[ ! -d "$STATE_DIR" ]]; then record_tree "$STATE_DIR"; fi
 mkdir -p "$STATE_DIR"
 command install -m 600 /dev/null "$WEBHOOK_FILE"
 echo "$WEBHOOK_URL" > "$WEBHOOK_FILE"
@@ -325,7 +341,7 @@ echo "$WEBHOOK_URL" > "$WEBHOOK_FILE"
 echo "[1/5] Installing apparmor-utils..."
 # Deliberately NOT installing apparmor-profiles / apparmor-profiles-extra -- see
 # the header note. The base apparmor package already provides the profiles.
-apt-get install -y apparmor-utils
+apt_install apparmor-utils
 write_local_overrides
 repair_old_setup
 echo "  done."
@@ -371,7 +387,7 @@ report_enforce_holdouts
 echo "  done."
 
 echo "[3/5] Creating reminder/enforce script at $SCRIPT_PATH..."
-cat > "$SCRIPT_PATH" << 'REMIND_SCRIPT'
+cat > "$WORK/remind" << 'REMIND_SCRIPT'
 #!/bin/bash
 # Generated by os-kickstart apparmor setup.sh -- fired once by a systemd timer.
 #   sudo apparmor-remind.sh --enforce    enforce the profiles that learned
@@ -448,21 +464,18 @@ logger "AppArmor: learning period notification sent."
 systemctl disable apparmor-enforce.timer 2>/dev/null
 REMIND_SCRIPT
 
-sed -i "s|__STATE_DIR__|${STATE_DIR}|g" "$SCRIPT_PATH"
-sed -i "s|__LEARNING_DAYS__|${LEARNING_DAYS}|g" "$SCRIPT_PATH"
-sed -i "s|__AUTO_ENFORCE__|${AUTO_ENFORCE}|g" "$SCRIPT_PATH"
-sed -i "s|__RUNTIME_PROFILES__|${RUNTIME_PROFILES[*]}|g" "$SCRIPT_PATH"
-chmod +x "$SCRIPT_PATH"
+sed -i "s|__STATE_DIR__|${STATE_DIR}|g; s|__LEARNING_DAYS__|${LEARNING_DAYS}|g; s|__AUTO_ENFORCE__|${AUTO_ENFORCE}|g; s|__RUNTIME_PROFILES__|${RUNTIME_PROFILES[*]}|g" "$WORK/remind"
+put_own "$WORK/remind" "$SCRIPT_PATH" 755
 echo "  done."
 
 # A date, not a countdown: a countdown starts again at every boot. Running setup again keeps it.
 DUE="$(sed -n 's/^OnCalendar=//p' "$TIMER_PATH" 2>/dev/null || true)"
-if [[ "$MODE" == "update" || -z "$DUE" || "$(date -d "$DUE" +%s)" -le "$(date +%s)" ]]; then
+if [[ "$UPDATE" == true || -z "$DUE" || "$(date -d "$DUE" +%s)" -le "$(date +%s)" ]]; then
     DUE="$(date -d "+${LEARNING_DAYS} days" '+%Y-%m-%d %H:%M:%S')"
 fi
 
 echo "[4/5] Creating systemd timer (fires on $DUE)..."
-cat > "$SERVICE_PATH" << EOF
+cat > "$WORK/service" << EOF
 [Unit]
 Description=AppArmor learning reminder/enforce (webhook notification)
 After=docker.service apparmor.service
@@ -473,7 +486,7 @@ Type=oneshot
 ExecStart=$SCRIPT_PATH
 EOF
 
-cat > "$TIMER_PATH" << EOF
+cat > "$WORK/timer" << EOF
 [Unit]
 Description=Trigger AppArmor reminder/enforce after ${LEARNING_DAYS} days
 
@@ -486,8 +499,12 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+put_own "$WORK/service" "$SERVICE_PATH" 644
+put_own "$WORK/timer" "$TIMER_PATH" 644
+record unit apparmor-enforce.timer
 systemctl daemon-reload
 systemctl enable --now apparmor-enforce.timer
+close_record
 echo "  done."
 
 LEFT_DAYS=$(( ($(date -d "$DUE" +%s) - $(date +%s) + 86399) / 86400 ))

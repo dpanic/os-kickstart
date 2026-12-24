@@ -30,10 +30,23 @@ bash /usr/local/bin/usb-monitor-digest.sh
 file_has /tmp/posts "USB Monitor digest"
 posts_are_json
 
+[[ "$(stat -c '%a %U' /var/lib/kickstart/items/usb-monitor)" == "644 root" ]] || fail "no record that status can read"
+grep -rq SECRET123 /var/lib/kickstart && fail "the webhook address is in the record"
 monitor --uninstall || { cat /tmp/out; fail "uninstall failed without a webhook"; }
-[[ ! -e $state ]] || fail "$state is still there"
-snapshot after
+[[ ! -e $state && ! -e /var/lib/kickstart ]] || fail "$state or the record is still there"
+file_has "$(ls $state-allow.bak-*)" 1234:abcd
+rm $state-allow.bak-*; snapshot after
 same before after
+monitor "$hook"; monitor --uninstall; snapshot after; same before after
+
+echo "== a machine set up by v1.12.0: uninstall, and an update in between"
+for u in "" --update; do
+    bash /old/v1.12.0/modules/usb/monitor.sh "$hook" >/dev/null 2>&1
+    [[ -z "$u" ]] || monitor $u || { cat /tmp/out; fail "update failed"; }
+    monitor --uninstall || { cat /tmp/out; fail "uninstall failed"; }
+    [[ ! -e $state ]] || fail "$state of v1.12.0 is still there"
+    snapshot after; same before after
+done
 
 echo 000 >/tmp/http-code
 monitor "$hook" || { cat /tmp/out; fail "install failed on an unreachable webhook"; }

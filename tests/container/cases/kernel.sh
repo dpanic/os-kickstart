@@ -18,7 +18,7 @@ echo '# my own rule' >/etc/udev/rules.d/60-scheduler.rules
 mkdir -p /etc/systemd/user.conf.d; printf '[Manager]\nDefaultLimitRTPRIO=1\n' >/etc/systemd/user.conf.d/10-rtprio.conf
 K=kernel/optimize.sh
 tar -C / -cf /root/etc.tar etc/security etc/sysctl.conf etc/sysctl.d etc/udev etc/systemd etc/pam.d etc/modules-load.d
-fresh() { (cd /etc && rm -rf security sysctl.conf sysctl.d udev systemd pam.d modules-load.d); rm -rf /var/lib/kickstart; tar -C / -xf /root/etc.tar; : >/tmp/sysctl.log; }
+fresh() { (cd /etc && rm -rf security sysctl.conf sysctl.d udev systemd pam.d modules-load.d); rm -rf /var/lib/kickstart /home/dev/.local; tar -C / -xf /root/etc.tar; : >/tmp/sysctl.log; }
 
 snapshot before
 for c in sysctl ipv6 limits scheduler autotune cpufreq; do
@@ -66,4 +66,15 @@ fresh; ok old_module $K limits; ok old_module $K limits; ok module $K limits --u
 
 echo "--- uninstall straight from v1.11.0"
 fresh; ok old_module $K; ok module $K --uninstall; has "IPv6 is on again"; snapshot after; same before after '60-scheduler.rules'
+
+echo "--- from v1.12.0: straight uninstall, and taken over by this release"
+fresh; ok last_module $K; ok module $K --uninstall; snapshot after; same before after
+fresh; ok last_module $K; ok module $K; ok module $K --uninstall; snapshot after; same before after
+[[ ! -e /var/lib/kickstart && ! -e /home/dev/.local/state/kickstart ]] || fail "state is left"
+
+echo "--- cpu-freq-cap.service of the user is turned off, and on again at the end"
+echo '[Service]' >/etc/systemd/system/cpu-freq-cap.service; printf '#!/bin/bash\necho "$*" >>/tmp/systemctl.log; [[ "$1" != is-enabled ]] || echo enabled\n' >/usr/local/bin/systemctl; touch /tmp/systemctl.log; chmod 666 /tmp/systemctl.log
+ok module $K cpufreq; grep -q 'disable --now cpu-freq-cap' /tmp/systemctl.log; : >/tmp/systemctl.log
+ok module $K cpufreq --uninstall; tail -n 2 /tmp/systemctl.log | grep -q 'enable --now cpu-freq-cap' || fail "it stayed off"
+grep -n 'disable --now kickstart-cpu-governor' /tmp/systemctl.log >/dev/null || fail "the service was not stopped"
 echo "all good"
