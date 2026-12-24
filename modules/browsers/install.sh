@@ -226,7 +226,8 @@ if want "signal"; then
             apt_source https://updates.signal.org/desktop/apt xenial "$SIGNAL_KEY" amd64 >"$WORK/signal.sources"
             put_file "$WORK/signal.sources" "$SIGNAL_REPO" 644
             install "installing Signal Desktop"
-            apt_install signal-desktop
+            # By name, or apt on 24.04 takes a stand-in for it that Chrome and Brave cannot live with.
+            apt_install signal-desktop libasound2t64
             echo "  installed: Signal Desktop"
         fi
     fi

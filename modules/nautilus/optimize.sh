@@ -48,6 +48,7 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
+need_schemas "Nautilus with its search index" org.gnome.nautilus.preferences org.freedesktop.Tracker3.Miner.Files
 echo "=== Nautilus / File Manager Optimization ==="
 echo ""
 

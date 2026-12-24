@@ -101,6 +101,7 @@ KEEP_EXTENSIONS=(
     "web-search-provider@ubuntu.com"
 )
 
+need_schemas GNOME org.gnome.desktop.interface org.gnome.desktop.peripherals.keyboard
 echo "=== GNOME Desktop Optimization ==="
 echo ""
 

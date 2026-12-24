@@ -466,6 +466,15 @@ undo_recorded() {
 }
 
 # ── GNOME settings ────────────────────────────────────────────────────────────
+# need_schemas NAME SCHEMA...: a machine without that program has nothing to set.
+need_schemas() {
+    local name="$1" schema
+    shift
+    for schema in "$@"; do
+        gsettings list-keys "$schema" &>/dev/null || refuse "$name is not on this machine. Nothing was changed."
+    done
+}
+
 # apply_gsettings "SCHEMA KEY VALUE"...: records the values from before. When all of them are
 # kickstart's already, a release that kept no record set them, and the old ones are not known.
 apply_gsettings() {

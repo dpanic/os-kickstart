@@ -2,6 +2,10 @@
 # GNOME and Nautilus: the real gsettings and schemas with a file instead of a session.
 # gnome-extensions, systemctl and the indexer need a running session: stubs.
 
+echo "--- a server has no desktop: refused, nothing changed"
+snapshot before; ko module gnome/optimize.sh; refused "GNOME is not on this machine. Nothing was changed."
+ko module nautilus/optimize.sh; refused "is not on this machine. Nothing was changed."; snapshot after; same before after
+
 need gsettings-desktop-schemas libglib2.0-bin nautilus
 gsettings list-schemas | grep -q Tracker3.Miner.Files || need tracker-miner-fs
 stub systemctl localsearch tracker3
