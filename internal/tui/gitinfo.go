@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/dpanic/os-kickstart/internal/engine"
 )
 
 type gitInfoModel struct {
@@ -105,11 +106,7 @@ func (m gitInfoModel) Update(msg tea.Msg) (gitInfoModel, tea.Cmd) {
 				}
 			}
 			return m, func() tea.Msg {
-				return userInfoMsg{
-					name:    name,
-					email:   email,
-					webhook: webhook,
-				}
+				return userInfoMsg{inputs: engine.Inputs{Name: name, Email: email, Webhook: webhook}}
 			}
 
 		case "esc":

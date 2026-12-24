@@ -2,22 +2,24 @@ package tui
 
 import (
 	"fmt"
-	"io/fs"
-	"runtime"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/dpanic/os-kickstart/internal/detect"
+	"github.com/dpanic/os-kickstart/internal/engine"
 	"github.com/dpanic/os-kickstart/internal/modules"
 	"github.com/dpanic/os-kickstart/internal/sudo"
 )
 
 // Config holds parameters passed from main.go.
 type Config struct {
-	Assets  fs.FS
+	Engine  engine.Config
 	Modules []modules.Module // the items on the menu
-	Version string
-	Commit  string
+}
+
+// job is the run behind the menu. The model is copied on every update, so this is a pointer.
+type job struct {
+	*engine.Run
+	send func(tea.Msg)
 }
 
 // Model is the root Bubble Tea model.
@@ -38,10 +40,8 @@ type Model struct {
 
 	// Shared state
 	selectedModules []modules.Module
-	selectedMode    mode
-	userName        string
-	userEmail       string
-	webhookURL      string
+	selectedMode    engine.Mode
+	inputs          engine.Inputs
 	job             *job
 }
 
@@ -52,7 +52,7 @@ func New(cfg Config) Model {
 		screen: screenMenu,
 		menu:   newMenuModel(cfg.Modules),
 		mode:   newModeModel(),
-		job:    newJob(),
+		job:    &job{Run: engine.New(cfg.Engine), send: func(tea.Msg) {}},
 	}
 }
 
@@ -67,7 +67,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.confirm.width, m.summary.width = msg.Width, msg.Width
+		m.confirm.width, m.summary.width, m.summary.height = msg.Width, msg.Width, msg.Height
 		// Fall through — let active screen also handle window size
 
 	case tea.KeyMsg:
@@ -113,7 +113,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selectedMode = msg.mode
 		showUserInfo := modules.AnyNeeds(m.selectedModules, modules.InputGitIdentity)
 		showWebhook := modules.AnyNeeds(m.selectedModules, modules.InputWebhook)
-		if msg.mode == modeUninstall || !showUserInfo && !showWebhook {
+		if msg.mode == engine.Uninstall || !showUserInfo && !showWebhook {
 			return m.askToConfirm()
 		}
 		m.gitInfo = newGitInfoModel(showUserInfo, showWebhook)
@@ -121,36 +121,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.gitInfo.Init()
 
 	case userInfoMsg:
-		m.userName = msg.name
-		m.userEmail = msg.email
-		m.webhookURL = msg.webhook
+		m.inputs = msg.inputs
 		return m.askToConfirm()
 
 	case confirmMsg:
-		m.job.groups = modules.GroupByScript(m.selectedModules)
-		if len(m.sudoModules()) == 0 {
+		m.job.Plan(m.selectedModules, m.selectedMode, m.inputs)
+		if len(engine.AskSudo(m.selectedModules, m.selectedMode)) == 0 {
 			return m.start()
 		}
 		return m, func() tea.Msg { return sudoCheckedMsg{ready: sudo.Ready()} }
 
 	case sudoCheckedMsg:
 		if msg.ready {
-			return m.startWithSudo()
+			return m.start()
 		}
 		return m, tea.Exec(&sudo.Prompt{}, func(err error) tea.Msg { return sudoPromptedMsg{err: err} })
 
 	case sudoPromptedMsg:
 		if msg.err != nil {
-			return m.fail(fmt.Errorf("%w. These modules need it: %s", msg.err, strings.Join(m.sudoModules(), ", ")))
+			return m.fail(fmt.Errorf("%w. These modules need it: %s", msg.err, strings.Join(engine.AskSudo(m.selectedModules, m.selectedMode), ", ")))
 		}
-		return m.startWithSudo()
+		return m.start()
 
 	case allDoneMsg:
-		m.job.close()
+		m.job.Close()
 		if m.executor.stopping {
 			return m, tea.Quit
 		}
-		m.summary = summaryModel{results: m.executor.results, logDir: m.job.logDir, width: m.width}
+		if err := m.job.Err(); err != nil {
+			return m.fail(err)
+		}
+		m.summary = summaryModel{results: m.job.Results(), logDir: m.job.LogDir(), width: m.width, height: m.height}
 		m.screen = screenSummary
 		return m, m.summary.Init()
 	}
@@ -164,38 +165,18 @@ func (m Model) askToConfirm() (tea.Model, tea.Cmd) {
 	return m, m.confirm.Init()
 }
 
-// sudoModules returns the names of the picked modules that lead to a call of sudo.
-func (m Model) sudoModules() []string {
-	var names []string
-	for _, mod := range m.selectedModules {
-		if mod.AsksSudo(runtime.GOOS, m.selectedMode == modeUninstall, detect.Found) {
-			names = append(names, mod.Label)
-		}
-	}
-	return names
-}
-
-func (m Model) startWithSudo() (tea.Model, tea.Cmd) {
-	go sudo.KeepAlive(m.job.ctx)
-	return m.start()
-}
-
 func (m Model) start() (tea.Model, tea.Cmd) {
-	if err := m.job.prepare(m.config.Assets); err != nil {
-		return m.fail(err)
-	}
-	env := map[string]string{
-		"KICKSTART_USER_NAME":  m.userName,
-		"KICKSTART_USER_EMAIL": m.userEmail,
-	}
-	m.executor = newExecutorModel(m.job, m.selectedMode, env, m.webhookURL)
+	m.executor = newExecutorModel(m.job.Steps(), m.height)
 	m.screen = screenExecutor
-	return m, m.executor.Init()
+	return m, tea.Batch(m.executor.Init(), func() tea.Msg {
+		m.job.Do(func(e engine.Event) { m.job.send(e) })
+		return allDoneMsg{}
+	})
 }
 
 // fail shows why nothing was started.
 func (m Model) fail(err error) (tea.Model, tea.Cmd) {
-	m.job.err = err
+	m.job.Fail(err)
 	m.summary = summaryModel{err: err, width: m.width}
 	m.screen = screenSummary
 	return m, m.summary.Init()
@@ -207,7 +188,7 @@ func (m Model) stop() (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	m.executor.stopping = true
-	m.job.cancel()
+	m.job.Stop()
 	return m, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/dpanic/os-kickstart/internal/engine"
 )
 
 // Run shows the menu, runs what was picked and returns the exit code of the program.
@@ -27,11 +28,11 @@ func Run(cfg Config, out io.Writer, opts ...tea.ProgramOption) int {
 
 	_, err := p.Run()
 	// A closed terminal ends the UI on its own, so a script may still run here.
-	m.job.close()
-	m.job.report(out)
+	m.job.Close()
+	m.job.Report(out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return max(m.job.exitCode(), exitFailed)
+		return max(m.job.ExitCode(), engine.ExitFailed)
 	}
-	return m.job.exitCode()
+	return m.job.ExitCode()
 }

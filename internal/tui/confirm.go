@@ -6,17 +6,18 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/dpanic/os-kickstart/internal/engine"
 	"github.com/dpanic/os-kickstart/internal/modules"
 )
 
 type confirmModel struct {
 	names []string
-	mode  mode
+	mode  engine.Mode
 	width int
 	sent  bool // confirmed; more keys must not start a second run
 }
 
-func newConfirmModel(selected []modules.Module, m mode, width int) confirmModel {
+func newConfirmModel(selected []modules.Module, m engine.Mode, width int) confirmModel {
 	names := make([]string, len(selected))
 	for i, mod := range selected {
 		names[i] = mod.Label

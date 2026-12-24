@@ -117,6 +117,26 @@ func TestRun_CancelStopsAScriptOfRoot(t *testing.T) {
 	}
 }
 
+// Needs real sudo, see above: it drops the environment unless it is told not to.
+func TestRun_RootGetsTheEnvironment(t *testing.T) {
+	if os.Getenv("KICKSTART_TEST_SUDO") != "1" {
+		t.Skip("set KICKSTART_TEST_SUDO=1 on a throwaway machine with passwordless sudo")
+	}
+	dir := t.TempDir()
+	writeScript(t, dir, "modules/t/a.sh", "#!/bin/bash\necho \"$(id -u) $KICKSTART_ID $KICKSTART_WEBHOOK $*\"\ntr '\\0' ' ' </proc/$PPID/cmdline")
+	res, err := runner.Run(t.Context(), runner.Params{TmpDir: dir, Script: "t/a.sh", Sudo: true, Env: map[string]string{"KICKSTART_ID": "x", "KICKSTART_WEBHOOK": "https://secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, cmdline, _ := strings.Cut(res.Output, "\n")
+	if first != "0 x https://secret " {
+		t.Errorf("the script says %q", first)
+	}
+	if strings.Contains(cmdline, "secret") || !strings.Contains(cmdline, "sudo") {
+		t.Errorf("the command line of sudo: %q", cmdline)
+	}
+}
+
 func TestRun_LongLineDoesNotBlock(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -155,35 +175,5 @@ func TestRun_BackgroundChildDoesNotFailTheScript(t *testing.T) {
 		_ = syscall.Kill(n, syscall.SIGKILL)
 	} else {
 		t.Error("a normal end of the script must leave its child alone")
-	}
-}
-
-func TestLogDir(t *testing.T) {
-	cwd := t.TempDir()
-	t.Chdir(cwd)
-	state := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", state)
-
-	if got, err := runner.LogDir(); err != nil || got != filepath.Join(cwd, "logs") {
-		t.Errorf("writable directory: %q, %v", got, err)
-	}
-	if err := os.Remove(filepath.Join(cwd, "logs")); err != nil {
-		t.Fatal(err)
-	}
-
-	if os.Geteuid() == 0 {
-		t.Skip("root can write everywhere")
-	}
-	if err := os.Chmod(cwd, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := runner.LogDir(); err != nil || got != filepath.Join(state, "kickstart", "logs") {
-		t.Errorf("read-only directory: %q, %v", got, err)
-	}
-
-	t.Setenv("XDG_STATE_HOME", "")
-	t.Setenv("HOME", state)
-	if got, err := runner.LogDir(); err != nil || got != filepath.Join(state, ".local", "state", "kickstart", "logs") {
-		t.Errorf("read-only directory without XDG_STATE_HOME: %q, %v", got, err)
 	}
 }

@@ -6,16 +6,17 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/dpanic/os-kickstart/internal/engine"
 )
 
 var modeOptions = []struct {
-	mode  mode
+	mode  engine.Mode
 	label string
 	desc  string
 }{
-	{modeInstall, "Install", "Fresh installation of selected modules"},
-	{modeUpdate, "Update", "Update already installed modules"},
-	{modeUninstall, "Uninstall", "Remove selected modules"},
+	{engine.Install, "Install", "Fresh installation of selected modules"},
+	{engine.Update, "Update", "Update already installed modules"},
+	{engine.Uninstall, "Uninstall", "Remove selected modules"},
 }
 
 type modeModel struct {

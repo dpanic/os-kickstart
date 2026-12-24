@@ -7,13 +7,15 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/dpanic/os-kickstart/internal/engine"
 )
 
 type summaryModel struct {
-	results []scriptResult
+	results []engine.Result
 	err     error // why nothing was started
 	logDir  string
 	width   int
+	height  int
 }
 
 func (m summaryModel) Init() tea.Cmd { return nil }
@@ -35,35 +37,52 @@ func (m summaryModel) View() string {
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent)
 	b.WriteString(titleStyle.Render("  Results") + "\n\n")
 
-	succeeded := 0
+	succeeded, refused := 0, 0
+	var good, bad strings.Builder
 	for _, r := range m.results {
-		icon, style := ErrorStyle.Render("  ✗"), ErrorStyle
-		if r.ok() {
-			icon, style = OKStyle.Render("  ✓"), OKStyle
+		style, to := ErrorStyle, &bad
+		switch {
+		case r.OK():
+			style, to = OKStyle, &good
 			succeeded++
+		case r.Refused():
+			style = WarnStyle
+			refused++
 		}
 		duration := MutedStyle.Render(fmt.Sprintf("(%s)", r.Duration.Round(100*time.Millisecond)))
-		b.WriteString(fmt.Sprintf("%s %s  %s  %s\n", icon, r.Module, m.wrap(style, r.status()), duration))
-		if r.ok() {
-			continue
+		fmt.Fprintf(to, "%s %s  %s  %s\n", resultIcon(r), r.Label(), m.wrap(style, r.Status()), duration)
+		if r.Reason != "" {
+			to.WriteString(m.wrap(MutedStyle, "    "+r.Reason) + "\n")
 		}
-		b.WriteString(m.wrap(MutedStyle, "    modules: "+strings.Join(r.labels, ", ")) + "\n")
-		if r.LogFile != "" {
-			b.WriteString(MutedStyle.Render("    log: "+r.LogFile) + "\n")
+		if r.Log != "" && !r.OK() {
+			to.WriteString(MutedStyle.Render("    log: "+r.Log) + "\n")
 		}
 	}
-	b.WriteString("\n")
+	// The terminal would cut off the top of a long list; the full one is printed after the menu closes.
+	if m.height == 0 || succeeded+strings.Count(bad.String(), "\n")+8 <= m.height {
+		b.WriteString(good.String())
+	}
+	b.WriteString(bad.String() + "\n")
 
-	failed := len(m.results) - succeeded
+	counts := fmt.Sprintf("  %d succeeded", succeeded)
+	failed := len(m.results) - succeeded - refused
+	if failed > 0 {
+		counts += fmt.Sprintf(", %d failed", failed)
+	}
+	if refused > 0 {
+		counts += fmt.Sprintf(", %d refused", refused)
+	}
 	switch {
 	case m.err != nil:
 		b.WriteString(m.wrap(ErrorStyle, "  Nothing was started: "+m.err.Error()))
 	case len(m.results) == 0:
 		b.WriteString(ErrorStyle.Render("  Nothing was run"))
 	case failed > 0:
-		b.WriteString(ErrorStyle.Render(fmt.Sprintf("  %d succeeded, %d failed", succeeded, failed)))
+		b.WriteString(ErrorStyle.Render(counts))
+	case refused > 0:
+		b.WriteString(WarnStyle.Render(counts))
 	default:
-		b.WriteString(OKStyle.Render(fmt.Sprintf("  %d succeeded", succeeded)))
+		b.WriteString(OKStyle.Render(counts))
 	}
 	if m.logDir != "" {
 		b.WriteString("\n" + MutedStyle.Render("  logs: "+m.logDir))

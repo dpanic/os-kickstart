@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestRun_CapturesExitCode(t *testing.T) {
 	}
 }
 
-func TestRun_PassesComponents(t *testing.T) {
+func TestRun_PassesTheComponent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeScript(t, dir, "modules/test/args.sh", "#!/bin/bash\necho \"$@\"")
@@ -76,11 +77,11 @@ func TestRun_PassesComponents(t *testing.T) {
 	onLine := func(line string) { lines = append(lines, line) }
 
 	_, err := runner.Run(context.Background(), runner.Params{
-		TmpDir:     dir,
-		Script:     "test/args.sh",
-		Components: []string{"zsh", "fzf"},
-		Mode:       "--update",
-		OnLine:     onLine,
+		TmpDir:    dir,
+		Script:    "test/args.sh",
+		Component: "zsh",
+		Mode:      "--update",
+		OnLine:    onLine,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +89,8 @@ func TestRun_PassesComponents(t *testing.T) {
 	if len(lines) == 0 {
 		t.Fatal("expected output")
 	}
-	if !strings.Contains(lines[0], "zsh") || !strings.Contains(lines[0], "fzf") || !strings.Contains(lines[0], "--update") {
-		t.Errorf("expected args with components and mode, got %q", lines[0])
+	if lines[0] != "zsh --update" {
+		t.Errorf("arguments %q", lines[0])
 	}
 }
 
@@ -116,29 +117,30 @@ func TestRun_ContextCancellation(t *testing.T) {
 	}
 }
 
-func TestRun_WritesLogFile(t *testing.T) {
+func TestRun_EveryRunHasItsOwnLog(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	logDir := t.TempDir()
-	writeScript(t, dir, "modules/test/log.sh", "#!/bin/bash\necho logme")
+	logDir := filepath.Join(dir, "logs")
+	writeScript(t, dir, "modules/test/log.sh", "#!/bin/bash\necho logme $1")
 
-	result, err := runner.Run(context.Background(), runner.Params{
-		TmpDir: dir,
-		Script: "test/log.sh",
-		LogDir: logDir,
-	})
-	if err != nil {
-		t.Fatal(err)
+	for i := range 3 {
+		word := strconv.Itoa(i)
+		result, err := runner.Run(context.Background(), runner.Params{TmpDir: dir, Script: "test/log.sh", Component: word, LogDir: logDir, LogName: "item"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(filepath.Base(result.LogFile), "-item") {
+			t.Errorf("the name does not say which item: %s", result.LogFile)
+		}
+		if data, err := os.ReadFile(result.LogFile); err != nil || string(data) != "logme "+word+"\n" {
+			t.Errorf("log %q, %v", data, err)
+		}
+		if info, err := os.Stat(result.LogFile); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("the log is open to others: %v, %v", info.Mode(), err)
+		}
 	}
-	if result.LogFile == "" {
-		t.Fatal("expected log file path")
-	}
-	data, err := os.ReadFile(result.LogFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "logme") {
-		t.Error("log file should contain script output")
+	if logs, _ := filepath.Glob(logDir + "/*"); len(logs) != 3 {
+		t.Errorf("logs: %q", logs)
 	}
 }
 

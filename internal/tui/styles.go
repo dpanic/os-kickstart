@@ -18,6 +18,9 @@ var (
 	ErrorStyle = lipgloss.NewStyle().
 			Foreground(ColorError)
 
+	WarnStyle = lipgloss.NewStyle().
+			Foreground(ColorWarn)
+
 	MutedStyle = lipgloss.NewStyle().
 			Foreground(ColorMuted)
 

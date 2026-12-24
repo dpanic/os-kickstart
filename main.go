@@ -8,7 +8,9 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/dpanic/os-kickstart/internal/engine"
 	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/internal/record"
 	"github.com/dpanic/os-kickstart/internal/tui"
 )
 
@@ -32,11 +34,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+	state, err := record.Default()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 	os.Exit(tui.Run(tui.Config{
-		Assets:  assets,
+		Engine:  engine.Config{Assets: assets, Version: version, State: state},
 		Modules: modules.ForMachine(all, runtime.GOOS, runtime.GOARCH),
-		Version: version,
-		Commit:  commit,
 	}, os.Stdout))
 }
 

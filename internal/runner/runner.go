@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +36,6 @@ func StripANSI(s string) string {
 
 // Result holds the outcome of a script execution.
 type Result struct {
-	Module      string
 	ExitCode    int
 	Output      string
 	Duration    time.Duration
@@ -44,15 +46,16 @@ type Result struct {
 
 // Params configures a single script run.
 type Params struct {
-	TmpDir     string
-	Script     string            // relative to modules/, e.g. "shell/install.sh"
-	Components []string          // sub-components to pass as args
-	Mode       string            // "--update" or "--uninstall" or ""
-	Env        map[string]string // extra env vars
-	OnLine     func(string)      // called per line (ANSI-stripped), may be nil
-	LogDir     string            // if set, writes log file here
-	Sudo       bool              // run with sudo bash
-	StopWait   time.Duration     // time to end by itself after a cancel; 0 means 10 s
+	TmpDir    string
+	Script    string            // relative to modules/, e.g. "shell/install.sh"
+	Component string            // the part of the script, or ""
+	Mode      string            // "--update" or "--uninstall" or ""
+	Env       map[string]string // extra env vars; they reach a script of root too
+	OnLine    func(string)      // called per line (ANSI-stripped), may be nil
+	LogDir    string            // if set, writes a log file here
+	LogName   string            // what the log file is called after its time
+	Sudo      bool              // run with sudo bash
+	StopWait  time.Duration     // time to end by itself after a cancel; 0 means 10 s
 }
 
 // Run executes a shell script and captures its output. When ctx ends, it stops the script
@@ -61,9 +64,13 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	args := []string{"bash", filepath.Join(p.TmpDir, "modules", p.Script)}
 	if p.Sudo {
 		// -n: a script in the background can never answer a password prompt.
-		args = append([]string{"sudo", "-n"}, args...)
+		// sudo drops the environment but for the names it is given; values never go on a command line.
+		names := strings.Join(slices.Sorted(maps.Keys(p.Env)), ",")
+		args = append([]string{"sudo", "-n", "--preserve-env=" + names}, args...)
 	}
-	args = append(args, p.Components...)
+	if p.Component != "" {
+		args = append(args, p.Component)
+	}
 	if p.Mode != "" {
 		args = append(args, p.Mode)
 	}
@@ -80,7 +87,7 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	sink := io.Writer(&output)
 	var logPath string
 	if p.LogDir != "" {
-		logFile, err := createLog(p.LogDir, p.Script)
+		logFile, err := createLog(p.LogDir, p.LogName)
 		if err != nil {
 			return Result{}, err
 		}
@@ -112,7 +119,7 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
-	res := Result{Module: p.Script, LogFile: logPath}
+	res := Result{LogFile: logPath}
 	select {
 	case err := <-exited:
 		res.ExitCode = exitCode(err)
@@ -137,16 +144,23 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	return res, nil
 }
 
-func createLog(dir, script string) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// createLog never opens a log that is there already: two runs can start in the same second.
+func createLog(dir, name string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}
-	name := strings.TrimSuffix(strings.ReplaceAll(script, "/", "-"), ".sh")
-	f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-%s.log", name, time.Now().Format("20060102-150405"))))
-	if err != nil {
-		return nil, fmt.Errorf("create log file: %w", err)
+	base := filepath.Join(dir, time.Now().Format("20060102-150405")+"-"+name)
+	path := base + ".log"
+	for n := 2; ; n++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, fmt.Errorf("create log file: %w", err)
+		}
+		path = fmt.Sprintf("%s-%d.log", base, n)
 	}
-	return f, nil
 }
 
 // copyLines passes output on line by line until r ends. A line longer than maxLine is passed on

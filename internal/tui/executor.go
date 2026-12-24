@@ -8,8 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/runner"
+	"github.com/dpanic/os-kickstart/internal/engine"
 )
 
 const (
@@ -17,51 +16,26 @@ const (
 	maxOutputWidth = 80
 )
 
+// executorModel shows a run while the engine works.
 type executorModel struct {
-	groups   []modules.ScriptGroup
-	results  []scriptResult
-	current  int
-	output   []string // last N lines of current script
+	steps    []engine.Step
+	results  []engine.Result
+	output   []string // last N lines of the current script
 	spinner  spinner.Model
 	progress progress.Model
+	height   int
 	stopping bool // no further script starts
-
-	// Execution context
-	job        *job
-	mode       mode
-	env        map[string]string
-	webhookURL string
 }
 
-func newExecutorModel(
-	j *job,
-	m mode,
-	env map[string]string,
-	webhookURL string,
-) executorModel {
+func newExecutorModel(steps []engine.Step, height int) executorModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(ColorAccent)
 
-	p := progress.New(progress.WithDefaultGradient())
-
-	return executorModel{
-		groups:     j.groups,
-		spinner:    s,
-		progress:   p,
-		job:        j,
-		mode:       m,
-		env:        env,
-		webhookURL: webhookURL,
-	}
+	return executorModel{steps: steps, spinner: s, progress: progress.New(progress.WithDefaultGradient()), height: height}
 }
 
-func (m executorModel) Init() tea.Cmd {
-	if len(m.groups) == 0 {
-		return func() tea.Msg { return allDoneMsg{} }
-	}
-	return tea.Batch(m.spinner.Tick, m.runCurrent())
-}
+func (m executorModel) Init() tea.Cmd { return m.spinner.Tick }
 
 func (m executorModel) Update(msg tea.Msg) (executorModel, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -75,24 +49,21 @@ func (m executorModel) Update(msg tea.Msg) (executorModel, tea.Cmd) {
 		m.progress = model.(progress.Model)
 		return m, cmd
 
-	case scriptOutputMsg:
-		m.output = append(m.output, msg.line)
-		if len(m.output) > maxOutputLines {
-			m.output = m.output[len(m.output)-maxOutputLines:]
+	case engine.Event:
+		switch {
+		case msg.Result != nil:
+			m.results = append(m.results, *msg.Result)
+			m.output = nil
+		case !msg.Begins:
+			m.output = append(m.output, msg.Line)
+			if len(m.output) > maxOutputLines {
+				m.output = m.output[len(m.output)-maxOutputLines:]
+			}
 		}
 		return m, nil
 
-	case scriptDoneMsg:
-		m.results = append(m.results, msg.result)
-		m.current++
-		m.output = nil
-
-		if m.stopping || m.current >= len(m.groups) {
-			return m, func() tea.Msg { return allDoneMsg{} }
-		}
-		return m, m.runCurrent()
-
 	case tea.WindowSizeMsg:
+		m.height = msg.Height
 		m.progress.Width = msg.Width - 10
 		if m.progress.Width < 20 {
 			m.progress.Width = 20
@@ -113,35 +84,27 @@ func (m executorModel) View() string {
 	}
 	b.WriteString(titleStyle.Render(title) + "\n\n")
 
-	for i, g := range m.groups {
+	current := len(m.results)
+	first, end := window(len(m.steps), current, m.height-maxOutputLines-5)
+	for i := first; i < end; i++ {
 		var icon string
 		var labelStyle lipgloss.Style
 
 		switch {
-		case i < m.current:
-			if m.results[i].ok() {
-				icon = OKStyle.Render("  \u2713 ")
-			} else {
-				icon = ErrorStyle.Render("  \u2717 ")
-			}
+		case i < current:
+			icon = resultIcon(m.results[i]) + " "
 			labelStyle = lipgloss.NewStyle()
-		case i == m.current:
+		case i == current:
 			icon = "  " + m.spinner.View() + " "
 			labelStyle = lipgloss.NewStyle().Bold(true)
 		default:
 			icon = MutedStyle.Render("  \u25CB ")
 			labelStyle = MutedStyle
 		}
-
-		label := g.Label
-		if len(g.Components) > 1 {
-			label = g.Label + " +" + fmt.Sprintf("%d", len(g.Components)-1)
-		}
-
-		b.WriteString(icon + labelStyle.Render(label) + "\n")
+		b.WriteString(icon + labelStyle.Render(m.steps[i].Label()) + "\n")
 
 		// Show live output for current script
-		if i == m.current && len(m.output) > 0 {
+		if i == current {
 			for _, line := range m.output {
 				b.WriteString(MutedStyle.Render("    \u2502 "+truncate(line, maxOutputWidth)) + "\n")
 			}
@@ -149,40 +112,35 @@ func (m executorModel) View() string {
 	}
 
 	// Progress bar
-	total := len(m.groups)
+	total := len(m.steps)
 	pct := 0.0
 	if total > 0 {
-		pct = float64(m.current) / float64(total)
+		pct = float64(current) / float64(total)
 	}
 	b.WriteString("\n  " + m.progress.ViewAs(pct))
-	b.WriteString(MutedStyle.Render(fmt.Sprintf("  %d/%d", m.current, total)))
+	b.WriteString(MutedStyle.Render(fmt.Sprintf("  %d/%d", current, total)))
 
 	return b.String()
 }
 
-func (m executorModel) runCurrent() tea.Cmd {
-	if m.current >= len(m.groups) {
-		return nil
+// window returns which of n rows to show when there is room for some of them, with the row at in
+// the middle. The terminal would cut off the top, whatever is there.
+func window(n, at, room int) (first, end int) {
+	if room < 1 || n <= room {
+		return 0, n
 	}
+	first = min(max(at-room/2, 0), n-room)
+	return first, first + room
+}
 
-	g := m.groups[m.current]
-	j := m.job
-	params := runner.Params{
-		TmpDir:     j.tmpDir,
-		Script:     g.Script,
-		Components: g.Components,
-		Mode:       m.mode.Flag(),
-		Env:        m.env,
-		LogDir:     j.logDir,
-		Sudo:       g.Root,
-		OnLine:     func(line string) { j.send(scriptOutputMsg{module: g.Script, line: line}) },
+func resultIcon(r engine.Result) string {
+	switch {
+	case r.OK():
+		return OKStyle.Render("  \u2713")
+	case r.Refused():
+		return WarnStyle.Render("  !")
 	}
-	// Webhook-requiring scripts: URL is passed as the first positional arg.
-	if g.Webhook && m.webhookURL != "" && m.mode != modeUninstall {
-		params.Components = []string{m.webhookURL}
-	}
-
-	return func() tea.Msg { return scriptDoneMsg{result: j.run(g, params)} }
+	return ErrorStyle.Render("  \u2717")
 }
 
 // truncate shortens a line to max characters.
