@@ -46,16 +46,15 @@ type Result struct {
 
 // Params configures a single script run.
 type Params struct {
-	TmpDir    string
-	Script    string            // relative to modules/, e.g. "shell/install.sh"
-	Component string            // the part of the script, or ""
-	Mode      string            // "--update" or "--uninstall" or ""
-	Env       map[string]string // extra env vars; they reach a script of root too
-	OnLine    func(string)      // called per line (ANSI-stripped), may be nil
-	LogDir    string            // if set, writes a log file here
-	LogName   string            // what the log file is called after its time
-	Sudo      bool              // run with sudo bash
-	StopWait  time.Duration     // time to end by itself after a cancel; 0 means 10 s
+	TmpDir   string
+	Script   string // relative to modules/, e.g. "shell/install.sh"
+	Args     []string
+	Env      map[string]string // extra env vars; they reach a script of root too
+	OnLine   func(string)      // called per line (ANSI-stripped), may be nil
+	LogDir   string            // if set, writes a log file here
+	LogName  string            // what the log file is called after its time
+	Sudo     bool              // run with sudo bash
+	StopWait time.Duration     // time to end by itself after a cancel; 0 means 10 s
 }
 
 // Run executes a shell script and captures its output. When ctx ends, it stops the script
@@ -68,12 +67,7 @@ func Run(ctx context.Context, p Params) (Result, error) {
 		names := strings.Join(slices.Sorted(maps.Keys(p.Env)), ",")
 		args = append([]string{"sudo", "-n", "--preserve-env=" + names}, args...)
 	}
-	if p.Component != "" {
-		args = append(args, p.Component)
-	}
-	if p.Mode != "" {
-		args = append(args, p.Mode)
-	}
+	args = append(args, p.Args...)
 
 	cmd := exec.Command(args[0], args[1:]...)
 	// Its own process group, so that a stop reaches the children too.
@@ -172,7 +166,9 @@ func copyLines(r io.Reader, sink io.Writer, onLine func(string)) {
 		if len(piece) > 0 {
 			_, _ = sink.Write(piece)
 			if onLine != nil {
-				onLine(StripANSI(strings.TrimRight(string(piece), "\r\n")))
+				line := strings.TrimRight(string(piece), "\r\n")
+				// A progress display goes back to the start of its line; only its last state counts.
+				onLine(StripANSI(line[strings.LastIndexByte(line, '\r')+1:]))
 			}
 		}
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {

@@ -36,6 +36,11 @@ func (m Mode) String() string { return [...]string{"install", "update", "uninsta
 // flag is how a script is told the mode.
 func (m Mode) flag() string { return [...]string{"", "--update", "--uninstall"}[m] }
 
+// Args returns the arguments that the script of the item gets.
+func Args(m modules.Module, mode Mode) []string {
+	return slices.DeleteFunc([]string{m.Component, mode.flag()}, func(arg string) bool { return arg == "" })
+}
+
 // Inputs is what the user typed in. The webhook is a secret.
 type Inputs struct {
 	Name, Email, Webhook string
@@ -165,14 +170,13 @@ func (r *Run) step(s Step, onLine func(string)) Result {
 	started := time.Now()
 	var reason string
 	res, err := runner.Run(r.ctx, runner.Params{
-		TmpDir:    r.tmpDir,
-		Script:    m.Script,
-		Component: m.Component,
-		Mode:      r.mode.flag(),
-		Env:       r.env(m),
-		LogDir:    r.LogDir(),
-		LogName:   m.RecordID,
-		Sudo:      m.Root,
+		TmpDir:  r.tmpDir,
+		Script:  m.Script,
+		Args:    Args(m, r.mode),
+		Env:     r.env(m),
+		LogDir:  r.LogDir(),
+		LogName: m.RecordID,
+		Sudo:    m.Root,
 		OnLine: func(line string) {
 			if text, ok := reasonIn(line); ok {
 				reason = text

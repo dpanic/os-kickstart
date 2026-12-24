@@ -8,10 +8,12 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/dpanic/os-kickstart/internal/cli"
 	"github.com/dpanic/os-kickstart/internal/engine"
 	"github.com/dpanic/os-kickstart/internal/modules"
 	"github.com/dpanic/os-kickstart/internal/record"
 	"github.com/dpanic/os-kickstart/internal/tui"
+	"golang.org/x/term"
 )
 
 //go:embed all:modules
@@ -25,10 +27,6 @@ var (
 func main() {
 	info, _ := debug.ReadBuildInfo()
 	version = versionOf(version, info)
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Printf("kickstart %s (%s)\n", version, commit)
-		return
-	}
 	all, err := modules.Load(assets)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -39,10 +37,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(tui.Run(tui.Config{
-		Engine:  engine.Config{Assets: assets, Version: version, State: state},
-		Modules: modules.ForMachine(all, runtime.GOOS, runtime.GOARCH),
-	}, os.Stdout))
+	cfg := engine.Config{Assets: assets, Version: version, State: state}
+	if len(os.Args) == 1 {
+		os.Exit(tui.Run(tui.Config{Engine: cfg, Modules: modules.ForMachine(all, runtime.GOOS, runtime.GOARCH)}, os.Stdout))
+	}
+	os.Exit(cli.Run(cli.Config{
+		Engine:   cfg,
+		Modules:  all,
+		Commit:   commit,
+		OS:       runtime.GOOS,
+		Arch:     runtime.GOARCH,
+		In:       os.Stdin,
+		Out:      os.Stdout,
+		Err:      os.Stderr,
+		Terminal: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
+	}, os.Args[1:]))
 }
 
 // versionOf is the version a release was built with, or the one `go install` recorded.

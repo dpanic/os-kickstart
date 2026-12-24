@@ -51,6 +51,24 @@ func TestRun_CapturesOutput(t *testing.T) {
 	}
 }
 
+func TestRun_ProgressShowsItsLastState(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeScript(t, dir, "modules/test/run.sh", `printf ' 5%%\r50%%\r100%% done\r\n'; printf 'plain\r\n'`)
+
+	var lines []string
+	result, err := runner.Run(context.Background(), runner.Params{TmpDir: dir, Script: "test/run.sh", OnLine: func(line string) { lines = append(lines, line) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(lines, "|"); got != "100% done|plain" {
+		t.Errorf("lines: %q", got)
+	}
+	if !strings.Contains(result.Output, "50%") {
+		t.Errorf("the full output lacks a state: %q", result.Output)
+	}
+}
+
 func TestRun_CapturesExitCode(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -68,7 +86,7 @@ func TestRun_CapturesExitCode(t *testing.T) {
 	}
 }
 
-func TestRun_PassesTheComponent(t *testing.T) {
+func TestRun_PassesArguments(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeScript(t, dir, "modules/test/args.sh", "#!/bin/bash\necho \"$@\"")
@@ -77,11 +95,10 @@ func TestRun_PassesTheComponent(t *testing.T) {
 	onLine := func(line string) { lines = append(lines, line) }
 
 	_, err := runner.Run(context.Background(), runner.Params{
-		TmpDir:    dir,
-		Script:    "test/args.sh",
-		Component: "zsh",
-		Mode:      "--update",
-		OnLine:    onLine,
+		TmpDir: dir,
+		Script: "test/args.sh",
+		Args:   []string{"zsh", "--update"},
+		OnLine: onLine,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +142,7 @@ func TestRun_EveryRunHasItsOwnLog(t *testing.T) {
 
 	for i := range 3 {
 		word := strconv.Itoa(i)
-		result, err := runner.Run(context.Background(), runner.Params{TmpDir: dir, Script: "test/log.sh", Component: word, LogDir: logDir, LogName: "item"})
+		result, err := runner.Run(context.Background(), runner.Params{TmpDir: dir, Script: "test/log.sh", Args: []string{word}, LogDir: logDir, LogName: "item"})
 		if err != nil {
 			t.Fatal(err)
 		}
