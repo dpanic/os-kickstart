@@ -121,6 +121,7 @@ set_login_shell() {
 
 # keep_edited FILE: with changes of the user's it stays in its place, a shell or git needs it there.
 keep_edited() { if [[ -f "$1" ]] && ! is_noted "$1"; then KEEP+=("$1"); fi; }
+keep_edited_rc() { keep_edited "$HOME/.zshrc"; keep_edited "$HOME/.bashrc"; }
 
 undo_setting() {
     local key="${1#git }"
@@ -219,6 +220,7 @@ if [[ "$UNINSTALL" == true ]]; then
         open_record shell-nvm
         if has_record; then
             drop_tree "$HOME/.nvm"
+            keep_edited_rc
             undo_recorded
         elif [[ -d "$HOME/.nvm" ]]; then
             remove "removing ~/.nvm"
@@ -233,6 +235,7 @@ if [[ "$UNINSTALL" == true ]]; then
         open_record shell-fnm
         if has_record; then
             drop_tree "$FNM_HOME"
+            keep_edited_rc
             undo_recorded
         elif command -v fnm &>/dev/null; then
             remove "removing fnm"
@@ -253,6 +256,7 @@ if [[ "$UNINSTALL" == true ]]; then
         open_record shell-fzf
         if has_record; then
             drop_tree "$HOME/.fzf"
+            keep_edited_rc
             undo_recorded
             hash -r
         elif [[ -d "$HOME/.fzf" ]]; then
@@ -358,13 +362,14 @@ if [[ "$UNINSTALL" == true ]]; then
         BY_RECORD=false
         if has_record; then
             BY_RECORD=true
+            # Before anything goes: a zsh that is still the login shell needs all of it.
+            if recorded setting login-shell; then undo_setting login-shell "$(recorded_value login-shell)" || exit 1; fi
             if recorded dir "$OMZ" && omz_has_own_files; then
                 echo "  ~/.oh-my-zsh holds files of your own"
                 move_aside "$OMZ"
             fi
             drop_tree "$OMZ"
             keep_edited "$HOME/.zshrc"
-            if recorded setting login-shell; then undo_setting login-shell "$(recorded_value login-shell)" || exit 1; fi
             # An account whose login shell is gone cannot log in.
             if grep -qE '/zsh$' /etc/passwd; then KEEP+=(zsh); fi
             undo_recorded
@@ -488,16 +493,17 @@ if want "fzf"; then
         grep -qs 'fzf\.zsh' "$HOME/.zshrc" || rc_line "$FZF_LINE" "$HOME/.zshrc"
     }
 
-    if [[ -d "$HOME/.fzf" ]]; then
-        if [[ "$UPDATE" == true ]]; then
-            update "updating fzf"
-            setup_fzf
-        else
-            skip "fzf already installed at ~/.fzf"
-        fi
+    # A run that was cut short leaves a folder without the program, or without ~/.fzf.zsh.
+    fzf_complete() { [[ -x "$HOME/.fzf/bin/fzf" ]] && { [[ -f "$HOME/.fzf.zsh" ]] || ! recorded dir "$HOME/.fzf"; }; }
+
+    if [[ "$UPDATE" == true && -d "$HOME/.fzf" ]]; then
+        update "updating fzf"
+        setup_fzf
+    elif fzf_complete; then
+        skip "fzf already installed at ~/.fzf"
     else
         install "cloning fzf from git"
-        record_tree "$HOME/.fzf"
+        [[ -d "$HOME/.fzf" ]] || record_tree "$HOME/.fzf"
         setup_fzf
     fi
     close_record

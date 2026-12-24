@@ -66,7 +66,8 @@ install_go() {
         error "the downloaded Go does not run on this machine. Nothing was changed."
         exit 1
     fi
-    record_tree "$GO_INSTALL_DIR"
+    # A Go that was there before is the user's, also after an update.
+    [[ -d "$GO_INSTALL_DIR" ]] || record_tree "$GO_INSTALL_DIR"
     sudo rm -rf "$GO_INSTALL_DIR"
     sudo mv "$GO_INSTALL_DIR.kickstart/go" "$GO_INSTALL_DIR"
     echo "  installed: $(version_of "$GO_INSTALL_DIR/bin/go")"

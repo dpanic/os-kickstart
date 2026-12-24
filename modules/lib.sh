@@ -69,8 +69,15 @@ git_update_shallow() {
     local dir="$1"
     local branch
     branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null) || branch="master"
+    refuse_own_edits "$dir"
     git -C "$dir" fetch origin --depth=1 -q
     git -C "$dir" reset --hard "origin/$branch"
+}
+
+# refuse_own_edits CLONE: an update would replace the files that the user has changed in it.
+refuse_own_edits() {
+    [[ -e "$1/.git" && -n "$(git -C "$1" status --porcelain -uno 2>/dev/null)" ]] || return 0
+    refuse "$1 has changes of your own that an update would lose, so it was not updated. To see them: git -C $1 diff"
 }
 
 # ── The record: what kickstart changed, so that uninstall takes back exactly that ─────────────
@@ -414,11 +421,13 @@ is_kept() {
 }
 
 undo_file() {
-    local file="$1" bak="$2"
+    local file="$1" bak="$2" heir
     if is_kept "$file"; then
         skip "$file has changes of your own, left as it is"
-    elif file_in_other_record "$file"; then
+    elif heir="$(file_in_other_record "$file")"; then
         echo "  $file stays, another item of kickstart uses it"
+        # That one takes it back later, also when it has only added a line so far.
+        RECORD="$heir" record file "$file" "$bak"
         return 0
     elif [[ "$bak" != - ]]; then
         # The copy comes before the change, so without one FILE is still the user's.
@@ -540,11 +549,15 @@ other_record() {
     return 1
 }
 
+# file_in_other_record FILE: prints the record of another item that wrote FILE, or a line in it.
 file_in_other_record() {
     local f
     for f in "$KICKSTART_STATE_DIR"/items/*; do
         [[ "$f" != "$RECORD" && -f "$f" ]] || continue
-        if FILE="$1" awk -F'\t' '$1 == "file" && $2 == ENVIRON["FILE"] { hit = 1 } END { exit !hit }' "$f"; then return 0; fi
+        if FILE="$1" awk -F'\t' '($1 == "file" || $1 == "line") && $2 == ENVIRON["FILE"] { hit = 1 } END { exit !hit }' "$f"; then
+            echo "$f"
+            return 0
+        fi
     done
     return 1
 }
@@ -827,6 +840,7 @@ signing_key() {
 
 # checkout_tag OWNER/REPO TAG DIR: a clone at a release. git checks what it gets by its hashes.
 checkout_tag() {
+    refuse_own_edits "$3"
     git init -q "$3"
     git -C "$3" remote add origin "https://github.com/$1.git" 2>/dev/null || true
     git -C "$3" fetch -q --depth=1 "https://github.com/$1.git" "refs/tags/$2"
