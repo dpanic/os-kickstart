@@ -12,13 +12,31 @@ source "$REPO_DIR/lib.sh"
 
 parse_update_flag "$@"
 
+undo_setting() {
+    [[ "$1" == docker-group ]] || { error "unknown setting $1 in $RECORD"; return 1; }
+    id -nG "$(whoami)" | tr ' ' '\n' | grep -qx docker || return 0
+    sudo gpasswd -d "$(whoami)" docker >/dev/null || return 1
+    echo "  $(whoami) is no longer in the group docker"
+}
+
+restart_docker() { sudo systemctl restart docker || warn "docker did not restart; see: journalctl -u docker"; }
+
+open_record docker
+
 TITLE="Setup"
 [[ "$UNINSTALL" == true ]] && TITLE="Uninstall"
 echo "=== Docker $TITLE ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
-    if is_macos; then
+    if has_record; then
+        CFG_BEFORE="$(file_sha256 /etc/docker/daemon.json)"
+        undo_recorded
+        drop_template docker-daemon.json
+        hash -r
+        if is_linux && command -v docker &>/dev/null && [[ "$(file_sha256 /etc/docker/daemon.json)" != "$CFG_BEFORE" ]]; then restart_docker; fi
+        echo "  note: docker data (images, volumes) left intact, on Linux in /var/lib/docker"
+    elif is_macos; then
         remove "removing Docker Desktop"
         brew_remove docker --cask
     elif is_linux; then
@@ -31,7 +49,7 @@ if [[ "$UNINSTALL" == true ]]; then
         if command -v docker &>/dev/null; then
             skip "Docker of another origin (such as Ubuntu's docker.io) was not installed by kickstart, left as it is"
             if [[ "$(file_sha256 /etc/docker/daemon.json)" != "$CFG_BEFORE" ]]; then
-                sudo systemctl restart docker || warn "docker did not restart; see: journalctl -u docker"
+                restart_docker
             fi
         fi
         echo "  note: docker data in /var/lib/docker left intact (remove manually if needed)"
@@ -63,17 +81,14 @@ elif is_linux; then
     else
         install "installing Docker from official repo"
 
-        pkg_install ca-certificates curl
-
-        sudo install -m 0755 -d /etc/apt/keyrings
-        sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-            -o /etc/apt/keyrings/docker.asc
-        sudo chmod a+r /etc/apt/keyrings/docker.asc
-
+        pkg_install ca-certificates
+        signing_key https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc \
+            9DC858229FC7DD38854AE2D88D81803C0EBFCD88
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
 https://download.docker.com/linux/ubuntu \
 $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
-            | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+            >"$WORK/docker.list"
+        put_file "$WORK/docker.list" /etc/apt/sources.list.d/docker.list 644
 
         pkg_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
@@ -105,6 +120,7 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
         skip "user $(whoami) already in docker group"
     else
         install "adding $(whoami) to docker group"
+        record setting docker-group absent
         sudo usermod -aG docker "$(whoami)"
         echo "  NOTE: run 'newgrp docker' (or log out and back in) for the group change to take effect"
     fi
@@ -117,15 +133,14 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
         echo "  Review template: $(keep_template "$SCRIPT_DIR/daemon.json" docker-daemon.json)"
     else
         install "deploying optimized daemon.json"
-        sudo mkdir -p /etc/docker
-        sudo cp "$SCRIPT_DIR/daemon.json" "$DAEMON_CFG"
+        put_file "$SCRIPT_DIR/daemon.json" "$DAEMON_CFG" 644
         sudo systemctl restart docker || warn "docker did not restart, the new settings are not in use; see: journalctl -u docker"
     fi
 
 else
-    echo "Unsupported OS: $OS (Docker setup supports Linux and macOS only)" >&2
-    exit 1
+    refuse "Unsupported OS: $OS (Docker setup supports Linux and macOS only)"
 fi
+close_record
 
 echo ""
 echo "=== Docker setup complete ==="

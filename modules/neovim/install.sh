@@ -16,15 +16,18 @@ case "$(machine_arch)" in
 esac
 NVIM_INSTALL_DIR="/opt/$NVIM_BUILD"
 NVIM_CONFIG="$HOME/.config/nvim"
+NVIM_DATA="$HOME/.local/share/nvim"
 NVIM_MIN=0.11.2  # what LazyVim asks for
 
 is_lazyvim() { [[ -f "$NVIM_CONFIG/lazyvim.json" ]] || grep -qs 'LazyVim/LazyVim' "$NVIM_CONFIG/lua/config/lazy.lua"; }
-nvim_version() { nvim --version 2>/dev/null | awk 'NR == 1 { sub(/^v/, "", $2); print $2 }'; }
+# Every run writes a log into the home; these runs are not the user's.
+nvim_version() { XDG_STATE_HOME="$WORK" nvim --version 2>/dev/null | awk 'NR == 1 { sub(/^v/, "", $2); print $2 }'; }
 nvim_new_enough() {
     [[ "$(printf '%s\n' "$NVIM_MIN" "$(nvim_version)" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" == "$NVIM_MIN" ]]
 }
 
 parse_update_flag "$@"
+open_record neovim
 
 TITLE="Setup"
 [[ "$UNINSTALL" == true ]] && TITLE="Uninstall"
@@ -32,6 +35,15 @@ echo "=== Neovim + LazyVim $TITLE ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
+    if has_record; then
+        drop_tree "$NVIM_INSTALL_DIR"
+        # Plugins and what the user has added there.
+        if recorded dir "$NVIM_DATA"; then move_aside "$NVIM_DATA"; fi
+        undo_recorded
+        echo ""
+        echo "=== Neovim uninstall complete ==="
+        exit 0
+    fi
     if is_macos; then
         remove "removing neovim and lazygit"
         brew_remove neovim
@@ -56,7 +68,7 @@ if [[ "$UNINSTALL" == true ]]; then
 
     if is_lazyvim; then
         move_aside "$NVIM_CONFIG"
-        move_aside "$HOME/.local/share/nvim"
+        move_aside "$NVIM_DATA"
         # Install moved the earlier config to nvim.bak.<seconds>; the names sort by time.
         for old in "$NVIM_CONFIG".bak.[0-9]*; do
             if [[ -d "$old" ]]; then EARLIER="$old"; fi
@@ -77,25 +89,24 @@ fi
 if is_linux; then need_arch "Neovim" amd64 arm64; fi
 ensure_cmd curl git
 github_https
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
 
 # [1/4] Neovim via Homebrew (macOS) or GitHub release tarball (Linux)
 echo "[1/4] neovim..."
 install_nvim_linux() {
     local label="$1"
     $label "downloading latest neovim from GitHub releases"
-    NVIM_URL="https://github.com/neovim/neovim/releases/latest/download/$NVIM_BUILD.tar.gz"
-    echo "  downloading: $NVIM_URL"
-    curl -fsSL -o "$TMP_DIR/nvim.tar.gz" "$NVIM_URL"
-    tar -xzf "$TMP_DIR/nvim.tar.gz" -C "$TMP_DIR"
-    if ! "$TMP_DIR/$NVIM_BUILD/bin/nvim" --version >/dev/null; then
+    local tag
+    tag="$(github_latest neovim/neovim)"
+    github_download neovim/neovim "$tag" "$NVIM_BUILD.tar.gz"
+    tar -xzf "$WORK/$NVIM_BUILD.tar.gz" -C "$WORK"
+    if ! XDG_STATE_HOME="$WORK" "$WORK/$NVIM_BUILD/bin/nvim" --version >/dev/null; then
         error "the downloaded neovim does not run on this machine. Nothing was changed."
         exit 1
     fi
+    record_tree "$NVIM_INSTALL_DIR"
     sudo rm -rf "$NVIM_INSTALL_DIR"
-    sudo cp -r "$TMP_DIR/$NVIM_BUILD" "$NVIM_INSTALL_DIR"
-    sudo ln -sf "$NVIM_INSTALL_DIR/bin/nvim" /usr/local/bin/nvim
+    sudo cp -r "$WORK/$NVIM_BUILD" "$NVIM_INSTALL_DIR"
+    put_link "$NVIM_INSTALL_DIR/bin/nvim" /usr/local/bin/nvim
     hash -r
     echo "  installed: nvim $(nvim_version)"
 }
@@ -154,13 +165,9 @@ install_lazygit_linux() {
     local tag file
     tag="$(github_latest jesseduffield/lazygit)"
     file="lazygit_${tag#v}_$LAZYGIT_BUILD.tar.gz"
-    LAZYGIT_URL="https://github.com/jesseduffield/lazygit/releases/download/$tag"
-    echo "  downloading: $LAZYGIT_URL/$file"
-    curl -fsSL -o "$TMP_DIR/$file" "$LAZYGIT_URL/$file"
-    curl -fsSL -o "$TMP_DIR/lazygit.sums" "$LAZYGIT_URL/checksums.txt"
-    check_sha256 "$TMP_DIR/$file" "$(awk -v f="$file" '$2 == f { print $1 }' "$TMP_DIR/lazygit.sums")"
-    tar -xzf "$TMP_DIR/$file" -C "$TMP_DIR" lazygit
-    sudo install -m 755 "$TMP_DIR/lazygit" /usr/local/bin/lazygit
+    github_download jesseduffield/lazygit "$tag" "$file" checksums.txt
+    tar -xzf "$WORK/$file" -C "$WORK" lazygit
+    put_bin "$WORK/lazygit" /usr/local/bin/lazygit
     echo "  installed: lazygit $tag"
 }
 
@@ -190,16 +197,22 @@ if is_lazyvim || [[ -f "$NVIM_CONFIG/lazy-lock.json" ]]; then
 else
     install "cloning LazyVim starter to ~/.config/nvim/"
     # First the clone: when it fails, the present config is still in its place.
-    git clone -q --depth=1 https://github.com/LazyVim/starter "$TMP_DIR/starter"
-    rm -rf "$TMP_DIR/starter/.git"
-    if [[ -d "$NVIM_CONFIG" ]]; then
-        BACKUP="${NVIM_CONFIG}.bak.$(date +%s)"
+    git clone -q --depth=1 https://github.com/LazyVim/starter "$WORK/starter"
+    rm -rf "$WORK/starter/.git"
+    make_dir "$(dirname "$NVIM_CONFIG")"
+    BACKUP=-
+    if [[ -e "$NVIM_CONFIG" ]]; then BACKUP="${NVIM_CONFIG}.bak.$(date +%s)"; fi
+    record file "$NVIM_CONFIG" "$BACKUP"
+    if [[ "$BACKUP" != - ]]; then
         mv "$NVIM_CONFIG" "$BACKUP"
         echo "  your earlier config: $BACKUP"
     fi
-    mkdir -p "$(dirname "$NVIM_CONFIG")"
-    cp -r "$TMP_DIR/starter" "$NVIM_CONFIG"
+    # LazyVim fills it at its first start.
+    if [[ ! -e "$NVIM_DATA" ]]; then record dir "$NVIM_DATA"; fi
+    note_written "$NVIM_CONFIG" "$(file_id "$WORK/starter")"
+    cp -r "$WORK/starter" "$NVIM_CONFIG"
 fi
+close_record
 
 echo ""
 echo "=== Neovim + LazyVim setup complete ==="

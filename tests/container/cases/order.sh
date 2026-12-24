@@ -1,0 +1,53 @@
+. /src/tests/container/assert.sh
+# Every item the way the program runs it, one component per call: alone on a machine that has none
+# of the tools it needs, and then all of them, installed and taken back in different orders.
+
+need_system; stub systemctl
+apt-get purge -y -qq curl >/dev/null 2>&1; apt-get autoremove --purge -y -qq >/dev/null 2>&1
+for c in curl git gpg unzip zsh; do ! command -v $c || fail "$c is here already"; done
+ITEMS=(shell-zsh:zsh shell-fzf:fzf shell-starship:starship shell-direnv:direnv shell-autosuggestions:plugins
+    shell-syntax-hl:plugins shell-nvm:nvm shell-fnm:fnm shell-byobu:byobu shell-git:git terminal-ncdu:ncdu
+    browser-chrome:chrome browser-brave:brave app-signal:signal yazi docker go neovim peazip)
+# What packages, git, zsh and Signal's own package write by themselves.
+NOISE="$KEPT_BY_APT|/etc/shells|/etc/zsh/|\\.zcompdump|/\\.cache/|/opt/Signal/.signal-postinst|/etc/apparmor.d/signal-desktop"
+
+# item shell-zsh:zsh [--uninstall]
+item() {
+    local id="${1%%:*}" component="" script
+    shift
+    case "$id" in
+        shell-*) script=shell ;;
+        terminal-*) script=terminal ;;
+        browser-* | app-*) script=browsers ;;
+        *) script="$id" ;;
+    esac
+    if [[ "$script" != "$id" ]]; then component="$(printf '%s\n' "${ITEMS[@]}" | sed -n "s/^$id://p")"; fi
+    as_dev "KICKSTART_ID=$id bash /tmp/modules/$script/install.sh $component $*"
+}
+
+snapshot before
+for i in "${ITEMS[@]}"; do
+    echo "--- $i alone"
+    ok item "$i"; [[ -f /home/dev/.local/state/kickstart/items/${i%%:*} ]] || fail "no record"
+    ok item "$i" --uninstall; snapshot after; same before after "$NOISE"
+done
+
+# all_in ORDER...: each once more after the last one, which may not change anything.
+all_in() {
+    local i
+    for i in "$@"; do echo "  $i"; ok item "$i"; done
+    hash -r; for i in zsh starship direnv byobu git-lfs ncdu google-chrome brave-browser signal-desktop yazi docker nvim lazygit peazip; do command -v $i >/dev/null || fail "no $i"; done
+    snapshot once; for i in "$@"; do ok item "$i"; lacks "[INSTALL]"; done; snapshot twice; same once twice '\.git/|share/kickstart/'
+}
+none_left() {
+    local i
+    for i in "$@"; do echo "  $i"; ok item "$i" --uninstall; done
+    snapshot after; same before after "$NOISE"; [[ ! -e /home/dev/.local/state/kickstart ]] || fail "a record is left"
+}
+
+echo "--- all from the last to the first, taken back in the same order"
+mapfile -t LAST_FIRST < <(printf '%s\n' "${ITEMS[@]}" | tac)
+all_in "${LAST_FIRST[@]}"; none_left "${LAST_FIRST[@]}"
+echo "--- all from the first to the last, taken back the other way round"
+all_in "${ITEMS[@]}"; none_left "${LAST_FIRST[@]}"
+echo "all good"

@@ -115,6 +115,7 @@ kickstart_cpu_apply() {
         return 0
     fi
     kickstart_cpu_remember "$sysfs"
+    if [[ "${1:-}" == remember ]]; then return 0; fi
     if [[ -z "${KICKSTART_SYSFS:-}" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
         powerprofilesctl set performance >/dev/null 2>&1 || true
     fi
@@ -167,6 +168,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     fi
     case "${1:-}" in
         revert|stop) kickstart_cpu_revert ;;
+        remember) kickstart_cpu_apply remember ;;
         *) kickstart_cpu_apply ;;
     esac
 fi

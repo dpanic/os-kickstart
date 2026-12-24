@@ -50,6 +50,12 @@ CPU_STATE=/var/lib/kickstart/cpu-governor
 
 # What earlier releases installed, so that their files are not taken for the user's.
 LIMITS_REFS=("$SCRIPT_DIR/limits.conf" 027d99b05463ff765b50a773b96a02ba41e3a68499ee52a142083556256cb267)
+AUTOTUNE_REFS=(
+    0dd2bf8ef96aac915a5cf85cc5483140106d60f59f6412d98f44fe572d4b44c7
+    5bfd4d18e6352e244c7b3b210df9fb48b5eb8ee81490be043715900fe72ae8f8
+    99302aff77b29b6eb3534e73eba981e0510475c53e10fcdd75cff44d62ece417
+    d8b4b0d651f330c3b6441de382693194d060bc1c4355020f11ec565b85e31ee4
+)
 SCHEDULER_REFS=(
     "$SCRIPT_DIR/60-scheduler.rules"
     4012ce569129fe5bfba6d8ea1514b1a01407e74368d1031f8afcfa0a54253a6e
@@ -85,9 +91,19 @@ drop_lines() {
     remove "kickstart's lines taken out of $file"
 }
 
-append_lines() {
-    [[ -z "$(tail -c1 "$1" 2>/dev/null)" ]] || echo | sudo tee -a "$1" >/dev/null
-    printf '%s\n' "$2" "$3" | sudo tee -a "$1" >/dev/null
+# own_lines FILE COMMENT NEXT NEXT_REGEXP PRESENT_REGEXP: the comment and the line under it at the
+# end of FILE, unless something there matches PRESENT already.
+own_lines() {
+    [[ -f "$1" ]] || { skip "$1 does not exist"; return 0; }
+    if recorded line "$1" "$3" && grep -qxF -- "$3" "$1"; then return 0; fi
+    # Those of an earlier release, or with a limit that is not the kernel's any more.
+    drop_lines "$1" "$2" "$4" >/dev/null
+    if grep -qE "$5" "$1"; then
+        skip "$1 has its own setting for this"
+        return 0
+    fi
+    add_line "$1" "$2"
+    add_line "$1" "$3"
     echo "  added to $1: $3"
 }
 
@@ -105,28 +121,27 @@ render_limits() {
     max="$(cat "${KICKSTART_PROC:-/proc}/sys/fs/nr_open" 2>/dev/null || echo 1048576)"
     NOFILE=2097152
     [[ "$max" -ge "$NOFILE" ]] || NOFILE="$max"
-    LIMITS_NEW="$(mktemp)"
-    trap 'rm -f "$LIMITS_NEW"' EXIT
+    LIMITS_NEW="$WORK/limits.conf"
     sed "s/ nofile 2097152\$/ nofile $NOFILE/" "$SCRIPT_DIR/limits.conf" >"$LIMITS_NEW"
     LIMITS_REFS+=("$LIMITS_NEW")
 }
 
-# systemd_nofile FILE COMMENT: again on every run, the limit the kernel allows may have changed.
-systemd_nofile() {
-    [[ -f "$1" ]] || { skip "$1 does not exist"; return 0; }
-    drop_lines "$1" "$2" "DefaultLimitNOFILE=[0-9]*" >/dev/null
-    if grep -q '^DefaultLimitNOFILE=' "$1"; then
-        skip "$1 already sets DefaultLimitNOFILE"
-    else
-        append_lines "$1" "$2" "DefaultLimitNOFILE=$NOFILE"
-    fi
+nofile_lines() { own_lines "$1" "$2" "DefaultLimitNOFILE=$NOFILE" "DefaultLimitNOFILE=[0-9]*" '^DefaultLimitNOFILE='; }
+pam_lines() { own_lines "$1" "$2" "$PAM_NEXT" "$PAM_NEXT" '^[^#]*pam_limits\.so'; }
+
+# pam_limits wants the file to exist.
+empty_limits() {
+    printf '%s\n' '# See limits.conf(5). An older kickstart wrote over the original and its only backup.' \
+        '# The default of the distribution holds nothing but comments, like this file.' \
+        | sudo tee "$LIMITS_CONF" >/dev/null
+    remove "$LIMITS_CONF is empty again. Your original is gone: an older kickstart wrote over its backup"
 }
 
-pam_limits_line() {
-    if grep -qE '^[^#]*pam_limits\.so' "$1" 2>/dev/null; then
-        skip "pam_limits already in $1"
-    else
-        append_lines "$1" "$2" "$PAM_NEXT"
+undo_setting() {
+    [[ "$1" == cpu-freq-cap.service ]] || { error "unknown setting $1 in $RECORD"; return 1; }
+    if [[ "$2" == enabled && -f /etc/systemd/system/cpu-freq-cap.service ]]; then
+        sudo systemctl enable --now cpu-freq-cap.service || return 1
+        echo "  your cpu-freq-cap.service is on again"
     fi
 }
 
@@ -156,86 +171,107 @@ echo ""
 if [[ "$UNINSTALL" == true ]]; then
     if want "cpufreq"; then
         echo "[REVERT] CPU governor pin..."
-        # The one from v1.11.0 would leave every core at its lowest clock when it is stopped.
-        if [[ -f /usr/bin/kickstart-cpu-governor.sh ]]; then
-            sudo install -m 755 "$SCRIPT_DIR/cpu-governor.sh" /usr/bin/kickstart-cpu-governor.sh
-        fi
-        sudo systemctl disable --now kickstart-cpu-governor.path 2>/dev/null || true
-        sudo systemctl disable --now kickstart-cpu-governor.service 2>/dev/null || true
-        sudo rm -f \
-            /etc/systemd/system/kickstart-cpu-governor.service \
-            /etc/systemd/system/kickstart-cpu-governor-reapply.service \
-            /etc/systemd/system/kickstart-cpu-governor.path \
-            /usr/bin/kickstart-cpu-governor.sh \
-            /etc/systemd/user.conf.d/10-kickstart-rttime.conf \
-            /etc/systemd/user.conf.d/10-kickstart-rtprio.conf
-        restore_original "$RTPRIO_CONF" || true
-        sudo systemctl daemon-reload
+        open_record kernel-cpufreq
         profile="$(awk '$1 == "profile" { print $2 }' "$CPU_STATE" 2>/dev/null)" || true
-        powerprofilesctl set "${profile:-balanced}" >/dev/null 2>&1 || true
-        sudo rm -f "$CPU_STATE"
-        sudo rmdir /var/lib/kickstart 2>/dev/null || true
-        # Install disables it but leaves it on disk; it is the user's file, so point at it
-        # rather than re-enabling something that would fight a fresh install.
-        if [[ -f /etc/systemd/system/cpu-freq-cap.service ]]; then
-            echo "  note: kickstart disabled your cpu-freq-cap.service; restore with"
-            echo "        sudo systemctl enable --now cpu-freq-cap.service"
+        if has_record; then
+            undo_recorded
+        else
+            # The one from v1.11.0 would leave every core at its lowest clock when it is stopped.
+            if [[ -f /usr/bin/kickstart-cpu-governor.sh ]]; then
+                sudo install -m 755 "$SCRIPT_DIR/cpu-governor.sh" /usr/bin/kickstart-cpu-governor.sh
+            fi
+            sudo systemctl disable --now kickstart-cpu-governor.path 2>/dev/null || true
+            sudo systemctl disable --now kickstart-cpu-governor.service 2>/dev/null || true
+            sudo rm -f \
+                /etc/systemd/system/kickstart-cpu-governor.service \
+                /etc/systemd/system/kickstart-cpu-governor-reapply.service \
+                /etc/systemd/system/kickstart-cpu-governor.path \
+                /usr/bin/kickstart-cpu-governor.sh \
+                /etc/systemd/user.conf.d/10-kickstart-rttime.conf \
+                /etc/systemd/user.conf.d/10-kickstart-rtprio.conf \
+                "$CPU_STATE"
+            restore_original "$RTPRIO_CONF" || true
+            sudo rmdir /var/lib/kickstart 2>/dev/null || true
+            # Whether it was on before is not known, and it would fight a fresh install.
+            if [[ -f /etc/systemd/system/cpu-freq-cap.service ]]; then
+                echo "  note: kickstart disabled your cpu-freq-cap.service; restore with"
+                echo "        sudo systemctl enable --now cpu-freq-cap.service"
+            fi
         fi
+        sudo systemctl daemon-reload
+        powerprofilesctl set "${profile:-balanced}" >/dev/null 2>&1 || true
         remove "CPU governor units + user RTTIME drop-in removed (reboot to drop RTTIME)"
     fi
 
     if want "autotune"; then
         echo "[REVERT] autotune service..."
-        sudo systemctl stop autotune.service 2>/dev/null || true
-        sudo systemctl disable autotune.service 2>/dev/null || true
-        sudo rm -f /etc/systemd/system/autotune.service /usr/bin/autotune.sh
+        open_record kernel-autotune
+        if has_record; then
+            undo_recorded
+        else
+            sudo systemctl disable --now autotune.service 2>/dev/null || true
+            sudo rm -f /etc/systemd/system/autotune.service /usr/bin/autotune.sh
+        fi
         sudo systemctl daemon-reload
         remove "autotune service and script removed"
     fi
 
     if want "scheduler"; then
         echo "[REVERT] I/O scheduler..."
-        remove_ours "$SCHEDULER_RULES" "${SCHEDULER_REFS[@]}"
+        open_record kernel-scheduler
+        if has_record; then undo_recorded; else remove_ours "$SCHEDULER_RULES" "${SCHEDULER_REFS[@]}"; fi
         sudo udevadm control --reload 2>/dev/null || true
     fi
 
     if want "limits"; then
         echo "[REVERT] limits..."
-        render_limits
-        if ! restore_original "$LIMITS_CONF" "${LIMITS_REFS[@]}"; then
-            if is_ours "$LIMITS_CONF" "${LIMITS_REFS[@]}"; then
-                # pam_limits wants the file to exist.
-                printf '%s\n' '# See limits.conf(5). An older kickstart wrote over the original and its only backup.' \
-                    '# The default of the distribution holds nothing but comments, like this file.' \
-                    | sudo tee "$LIMITS_CONF" >/dev/null
-                remove "$LIMITS_CONF is empty again. Your original is gone: an older kickstart wrote over its backup"
-            else
-                skip "$LIMITS_CONF is not the file kickstart wrote, left as it is"
+        open_record kernel-limits
+        if has_record; then
+            undo_recorded
+            if [[ ! -f "$LIMITS_CONF" ]]; then empty_limits; fi
+        else
+            render_limits
+            if ! restore_original "$LIMITS_CONF" "${LIMITS_REFS[@]}"; then
+                if is_ours "$LIMITS_CONF" "${LIMITS_REFS[@]}"; then
+                    empty_limits
+                else
+                    skip "$LIMITS_CONF is not the file kickstart wrote, left as it is"
+                fi
             fi
+            drop_lines /etc/pam.d/common-session "$PAM_DESKTOP" "$PAM_NEXT"
+            drop_lines /etc/pam.d/common-session-noninteractive "$PAM_SSH" "$PAM_NEXT"
+            drop_lines /etc/systemd/system.conf "$SYSTEM_NOFILE" "DefaultLimitNOFILE=[0-9]*"
+            drop_lines /etc/systemd/user.conf "$USER_NOFILE" "DefaultLimitNOFILE=[0-9]*"
         fi
-        drop_lines /etc/pam.d/common-session "$PAM_DESKTOP" "$PAM_NEXT"
-        drop_lines /etc/pam.d/common-session-noninteractive "$PAM_SSH" "$PAM_NEXT"
-        drop_lines /etc/systemd/system.conf "$SYSTEM_NOFILE" "DefaultLimitNOFILE=[0-9]*"
-        drop_lines /etc/systemd/user.conf "$USER_NOFILE" "DefaultLimitNOFILE=[0-9]*"
     fi
 
     if want "sysctl"; then
         echo "[REVERT] sysctl..."
+        open_record kernel-sysctl
         # Up to v1.11.0 this file turned IPv6 off too.
         IPV6_WAS_HERE=false
-        if grep -q '^net.ipv6.conf.all.disable_ipv6' "$SYSCTL_CONF" 2>/dev/null; then IPV6_WAS_HERE=true; fi
-        sudo rm -f /etc/modules-load.d/kickstart.conf "$SYSCTL_CONF"
-        restore_sysctl_conf
+        if has_record; then
+            undo_recorded
+        else
+            if grep -q '^net.ipv6.conf.all.disable_ipv6' "$SYSCTL_CONF" 2>/dev/null; then IPV6_WAS_HERE=true; fi
+            sudo rm -f /etc/modules-load.d/kickstart.conf "$SYSCTL_CONF"
+            restore_sysctl_conf
+            remove "$SYSCTL_CONF removed"
+        fi
         sudo sysctl --system >/dev/null 2>&1 || true
-        remove "$SYSCTL_CONF removed"
         if [[ "$IPV6_WAS_HERE" == true && ! -f "$IPV6_CONF" ]]; then ipv6_on_now; fi
     fi
 
     if want "ipv6"; then
         echo "[REVERT] IPv6..."
+        open_record kernel-ipv6
         if [[ -f "$IPV6_CONF" ]]; then
-            sudo rm -f "$IPV6_CONF"
-            remove "$IPV6_CONF removed"
+            if has_record; then
+                undo_recorded
+            else
+                sudo rm -f "$IPV6_CONF"
+                remove "$IPV6_CONF removed"
+            fi
             ipv6_on_now
         else
             skip "kickstart has not turned IPv6 off here"
@@ -251,6 +287,7 @@ fi
 # ── sysctl drop-in ────────────────────────────────────────────────────────────
 if want "sysctl"; then
     next "90-kickstart.conf"
+    open_record kernel-sysctl
 
     # /etc/sysctl.conf is a dead end: systemd-sysctl only scans /etc/sysctl.d,
     # /run/sysctl.d, /usr/lib/sysctl.d and /usr/local/lib/sysctl.d, and Ubuntu 26.04
@@ -258,7 +295,7 @@ if want "sysctl"; then
     # Everything written there applied once via `sysctl -p` and was gone after a reboot.
     HAD_NO_IPV6=false
     if grep -q '^net.ipv6.conf.all.disable_ipv6' "$SYSCTL_CONF" 2>/dev/null; then HAD_NO_IPV6=true; fi
-    sudo install -m 644 "$SCRIPT_DIR/90-kickstart.conf" "$SYSCTL_CONF"
+    put_own "$SCRIPT_DIR/90-kickstart.conf" "$SYSCTL_CONF" 644
 
     restore_sysctl_conf
     if [[ "$HAD_NO_IPV6" == true && ! -f "$IPV6_CONF" ]] && ! want "ipv6"; then
@@ -270,7 +307,8 @@ if want "sysctl"; then
     #   tcp_bbr      -> net.ipv4.tcp_congestion_control = bbr
     #   nf_conntrack -> net.netfilter.nf_conntrack_* (also races systemd-sysctl at boot)
     # Load + persist them so the settings actually apply and survive reboot.
-    printf 'tcp_bbr\nnf_conntrack\n' | sudo tee /etc/modules-load.d/kickstart.conf >/dev/null
+    printf 'tcp_bbr\nnf_conntrack\n' >"$WORK/modules-load"
+    put_own "$WORK/modules-load" /etc/modules-load.d/kickstart.conf 644
     sudo modprobe tcp_bbr 2>/dev/null || true
     sudo modprobe nf_conntrack 2>/dev/null || true
 
@@ -292,10 +330,10 @@ if want "ipv6"; then
 
     read -r CLIENT_ADDR _ <<<"${SSH_CONNECTION:-}"
     if [[ "$CLIENT_ADDR" == *:* ]]; then
-        error "you are connected over IPv6; this would cut you off. Nothing was changed. Connect over IPv4 first."
-        exit 1
+        refuse "you are connected over IPv6; this would cut you off. Nothing was changed. Connect over IPv4 first."
     fi
-    sudo install -m 644 "$SCRIPT_DIR/91-kickstart-no-ipv6.conf" "$IPV6_CONF"
+    open_record kernel-ipv6
+    put_own "$SCRIPT_DIR/91-kickstart-no-ipv6.conf" "$IPV6_CONF" 644
     if sudo sysctl -p "$IPV6_CONF" >/dev/null 2>&1; then
         echo "  IPv6 is off, now and after a reboot. Uninstall this item to turn it on again."
     else
@@ -308,16 +346,16 @@ fi
 if want "limits"; then
     next "file descriptor & process limits"
 
+    open_record kernel-limits
     render_limits
-    keep_original "$LIMITS_CONF" "${LIMITS_REFS[@]}"
-    sudo install -m 644 "$LIMITS_NEW" "$LIMITS_CONF"
+    put_file "$LIMITS_NEW" "$LIMITS_CONF" 644 "${LIMITS_REFS[@]}"
     echo "  done: $LIMITS_CONF (open files: $NOFILE)"
     if [[ "$NOFILE" -lt 2097152 ]]; then echo "  this kernel allows no more than $NOFILE open files (fs.nr_open)"; fi
 
-    pam_limits_line /etc/pam.d/common-session "$PAM_DESKTOP"
-    pam_limits_line /etc/pam.d/common-session-noninteractive "$PAM_SSH"
-    systemd_nofile /etc/systemd/system.conf "$SYSTEM_NOFILE"
-    systemd_nofile /etc/systemd/user.conf "$USER_NOFILE"
+    pam_lines /etc/pam.d/common-session "$PAM_DESKTOP"
+    pam_lines /etc/pam.d/common-session-noninteractive "$PAM_SSH"
+    nofile_lines /etc/systemd/system.conf "$SYSTEM_NOFILE"
+    nofile_lines /etc/systemd/user.conf "$USER_NOFILE"
 
     echo "  done: limits + PAM + systemd"
 fi
@@ -326,8 +364,8 @@ fi
 if want "scheduler"; then
     next "I/O scheduler (none -- best for SSD/NVMe)"
 
-    keep_original "$SCHEDULER_RULES" "${SCHEDULER_REFS[@]}"
-    sudo install -m 644 "$SCRIPT_DIR/60-scheduler.rules" "$SCHEDULER_RULES"
+    open_record kernel-scheduler
+    put_file "$SCRIPT_DIR/60-scheduler.rules" "$SCHEDULER_RULES" 644 "${SCHEDULER_REFS[@]}"
     sudo udevadm control --reload 2>/dev/null || true
     sudo udevadm trigger 2>/dev/null || true
     echo "  done: $SCHEDULER_RULES. Spinning disks keep their own scheduler (after a reboot, if v1.11.0 changed it)."
@@ -337,10 +375,10 @@ fi
 if want "autotune"; then
     next "RAM-based autotune (conntrack, tw_buckets, file-max)"
 
-    sudo cp "$SCRIPT_DIR/autotune.sh" /usr/bin/autotune.sh
-    sudo chmod +x /usr/bin/autotune.sh
-
-    sudo cp "$SCRIPT_DIR/autotune.service" /etc/systemd/system/autotune.service
+    open_record kernel-autotune
+    put_file "$SCRIPT_DIR/autotune.sh" /usr/bin/autotune.sh 755 "${AUTOTUNE_REFS[@]}"
+    put_file "$SCRIPT_DIR/autotune.service" /etc/systemd/system/autotune.service 644
+    record unit autotune.service
     sudo systemctl daemon-reload
     # --now: without it the RAM-based ceiling only lands at the next reboot, while the
     # sysctl --system above has already applied the static file -- that was the race.
@@ -352,30 +390,41 @@ fi
 if want "cpufreq"; then
     next "CPU governor pin + pre-boost cap + user RTTIME"
 
+    open_record kernel-cpufreq
     # v1.11.0 has pinned this machine without a record; an empty one says that the earlier settings
     # are not known, or the pin itself would be recorded.
     if [[ -f /etc/systemd/system/kickstart-cpu-governor.service && ! -e "$CPU_STATE" ]]; then
-        sudo mkdir -p "$(dirname "$CPU_STATE")"
+        make_dir "$(dirname "$CPU_STATE")"
+        record file "$CPU_STATE" -
         sudo touch "$CPU_STATE"
     fi
-    sudo install -m 755 "$SCRIPT_DIR/cpu-governor.sh" /usr/bin/kickstart-cpu-governor.sh
-    sudo install -m 644 "$SCRIPT_DIR/cpu-governor.service" /etc/systemd/system/kickstart-cpu-governor.service
-    sudo install -m 644 "$SCRIPT_DIR/cpu-governor-reapply.service" /etc/systemd/system/kickstart-cpu-governor-reapply.service
-    sudo install -m 644 "$SCRIPT_DIR/cpu-governor.path" /etc/systemd/system/kickstart-cpu-governor.path
+    put_own "$SCRIPT_DIR/cpu-governor.sh" /usr/bin/kickstart-cpu-governor.sh 755
+    # root's service needs what was there before, so it is kept in a file of root's.
+    make_dir "$(dirname "$CPU_STATE")"
+    record file "$CPU_STATE" -
+    sudo /usr/bin/kickstart-cpu-governor.sh remember
+    if [[ -f "$CPU_STATE" ]]; then note_written "$CPU_STATE"; fi
+    put_own "$SCRIPT_DIR/cpu-governor.service" /etc/systemd/system/kickstart-cpu-governor.service 644
+    put_own "$SCRIPT_DIR/cpu-governor-reapply.service" /etc/systemd/system/kickstart-cpu-governor-reapply.service 644
+    put_own "$SCRIPT_DIR/cpu-governor.path" /etc/systemd/system/kickstart-cpu-governor.path 644
 
-    sudo mkdir -p /etc/systemd/user.conf.d
-    keep_original "$RTPRIO_CONF"
-    sudo rm -f "$RTPRIO_CONF"
+    if [[ -f "$RTPRIO_CONF" || -f "$RTPRIO_CONF.bak-kickstart" ]]; then
+        record_file "$RTPRIO_CONF"
+        sudo rm -f "$RTPRIO_CONF"
+    fi
     # Drop the RTPRIO-era file: earlier kickstarts shipped DefaultLimitRTPRIO=95 here, which
     # never applied and was never needed. Leaving it would keep the dead setting on the host.
     sudo rm -f /etc/systemd/user.conf.d/10-kickstart-rtprio.conf
-    sudo install -m 644 "$SCRIPT_DIR/10-kickstart-rttime.conf" /etc/systemd/user.conf.d/10-kickstart-rttime.conf
+    put_own "$SCRIPT_DIR/10-kickstart-rttime.conf" /etc/systemd/user.conf.d/10-kickstart-rttime.conf 644
 
     if [[ -f /etc/systemd/system/cpu-freq-cap.service ]]; then
+        record setting cpu-freq-cap.service "$(systemctl is-enabled cpu-freq-cap.service 2>/dev/null || true)"
         sudo systemctl disable --now cpu-freq-cap.service 2>/dev/null || true
         echo "  superseded cpu-freq-cap.service (left on disk, disabled)"
     fi
 
+    record unit kickstart-cpu-governor.service
+    record unit kickstart-cpu-governor.path
     sudo systemctl daemon-reload
     sudo systemctl enable --now kickstart-cpu-governor.service \
         || warn "the CPU governor was not set; see: journalctl -u kickstart-cpu-governor"

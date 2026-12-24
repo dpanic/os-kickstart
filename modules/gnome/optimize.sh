@@ -20,55 +20,68 @@ SETTINGS=(
     "org.gnome.desktop.peripherals.keyboard delay uint32 250"
     "org.gnome.desktop.peripherals.keyboard repeat-interval uint32 20"
 )
-# What was there before: "set SCHEMA KEY VALUE", "disabled EXTENSION", "enabled EXTENSION".
-STATE="$KICKSTART_STATE/gnome"
-
 SLICE_DROPIN="$HOME/.config/systemd/user/session.slice.d/10-kickstart-desktop.conf"
+# Where v1.12.0 kept what was there before: "set SCHEMA KEY VALUE", "disabled EXTENSION",
+# "enabled EXTENSION", or "unknown" on a machine set up by a release that kept nothing.
+OLD_STATE="$KICKSTART_STATE_DIR/gnome"
+
+undo_setting() {
+    local ext="${1#extension }"
+    if [[ "$ext" == "$1" ]]; then
+        undo_gsetting "$1" "$2" "${SETTINGS[@]}"
+    elif [[ "$2" == enabled ]]; then
+        if gnome-extensions enable "$ext" 2>/dev/null; then echo "  enabled: $ext"; else warn "$ext could not be enabled"; fi
+    else
+        if gnome-extensions disable "$ext" 2>/dev/null; then echo "  disabled: $ext"; fi
+    fi
+}
+
+# adopt: turns the traces of an earlier release into a record.
+adopt() {
+    local what rest schema key value known=true
+    if [[ ! -f "$OLD_STATE" ]] && has_record; then return 0; fi
+    if [[ -f "$OLD_STATE" ]]; then
+        while read -r what rest; do
+            case "$what" in
+                set) read -r schema key value <<<"$rest"; record setting "$schema $key" "$value" ;;
+                disabled) record setting "extension $rest" enabled ;;
+                enabled) record setting "extension $rest" disabled ;;
+                unknown) known=false ;;
+            esac
+        done <"$OLD_STATE"
+    elif [[ -f "$SLICE_DROPIN" ]]; then
+        known=false
+    fi
+    if [[ "$known" == false ]]; then
+        for value in "${SETTINGS[@]}"; do
+            read -r schema key _ <<<"$value"
+            record setting "$schema $key" unknown
+        done
+    fi
+    rm -f "$OLD_STATE"
+}
+
+# --update does the same as an install here.
+UPDATE=false open_record gnome
 
 if [[ "$UNINSTALL" == true ]]; then
     echo "=== GNOME Optimization -- Revert ==="
     echo ""
-    if [[ ! -f "$STATE" && ! -f "$SLICE_DROPIN" ]]; then
-        skip "kickstart has no record of changes to this desktop; nothing to revert"
-        exit 0
-    fi
-    echo "[1/4] Restoring animations, sounds, hot corners, mouse and keyboard..."
-    for s in "${SETTINGS[@]}"; do
-        read -r schema key value <<<"$s"
-        before="$(awk -v s="$schema" -v k="$key" '$1 == "set" && $2 == s && $3 == k { sub(/^[^ ]+ [^ ]+ [^ ]+ /, ""); print }' "$STATE" 2>/dev/null)" || true
-        if [[ -n "$before" ]]; then
-            gsettings set "$schema" "$key" "$before"
-            echo "  $key: $before"
-        elif [[ "$(gsettings get "$schema" "$key")" == "$value" ]]; then
-            # An earlier kickstart did not record what was there.
-            gsettings reset "$schema" "$key"
-            echo "  $key: default of the system"
+    if ! has_record; then
+        if [[ ! -f "$OLD_STATE" && ! -f "$SLICE_DROPIN" ]]; then
+            skip "kickstart has no record of changes to this desktop; nothing to revert"
+            exit 0
         fi
-    done
-
-    echo "[2/4] Extensions kickstart turned off..."
-    while read -r what ext; do
-        [[ "$what" == disabled ]] || continue
-        if gnome-extensions enable "$ext" 2>/dev/null; then echo "  enabled: $ext"; else warn "$ext could not be enabled"; fi
-    done < <(cat "$STATE" 2>/dev/null)
-    if [[ ! -f "$STATE" ]] || grep -q '^unknown' "$STATE"; then
+        adopt
+        rm -f "$SLICE_DROPIN"
+    fi
+    if grep -q $'\tunknown$' "$RECORD"; then
         echo "  An earlier kickstart turned extensions off without a record. These are off now:"
         gnome-extensions list --disabled 2>/dev/null | sed 's/^/    /' || true
         echo "  To turn one on: gnome-extensions enable NAME"
     fi
-
-    echo "[3/4] Extensions kickstart turned on..."
-    while read -r what ext; do
-        [[ "$what" == enabled ]] || continue
-        if gnome-extensions disable "$ext" 2>/dev/null; then echo "  disabled: $ext"; fi
-    done < <(cat "$STATE" 2>/dev/null)
-    rm -f "$STATE"
-    rmdir "$KICKSTART_STATE" 2>/dev/null || true
-
-    echo "[4/4] Removing the desktop's swap ban and CPU share..."
-    rm -f "$SLICE_DROPIN"
+    undo_recorded
     systemctl --user daemon-reload
-    echo "  done."
 
     echo ""
     echo "=== GNOME revert complete ==="
@@ -88,31 +101,14 @@ KEEP_EXTENSIONS=(
     "web-search-provider@ubuntu.com"
 )
 
+need_schemas GNOME org.gnome.desktop.interface org.gnome.desktop.peripherals.keyboard
 echo "=== GNOME Desktop Optimization ==="
 echo ""
 
-# Once: a second run would record kickstart's own values as the earlier ones.
-if [[ ! -f "$STATE" ]]; then
-    mkdir -p "$KICKSTART_STATE"
-    same=0
-    record=""
-    for s in "${SETTINGS[@]}"; do
-        read -r schema key value <<<"$s"
-        now="$(gsettings get "$schema" "$key")"
-        if [[ "$now" == "$value" ]]; then same=$((same + 1)); fi
-        record+="set $schema $key $now"$'\n'
-    done
-    # An earlier release was here and kept no record: the old values are not known.
-    if [[ -f "$SLICE_DROPIN" || "$same" -eq "${#SETTINGS[@]}" ]]; then record="unknown"$'\n'; fi
-    printf '%s' "$record" >"$STATE"
-fi
-
+adopt
 echo "[1/5] Disabling animations, event sounds, hot corners..."
 echo "[2/5] Flat mouse accel, faster keyboard repeat..."
-for s in "${SETTINGS[@]}"; do
-    read -r schema key value <<<"$s"
-    gsettings set "$schema" "$key" "$value"
-done
+apply_gsettings "${SETTINGS[@]}"
 echo "  done."
 
 echo "[3/5] Disabling non-essential GNOME extensions..."
@@ -126,15 +122,12 @@ is_kept() {
     return 1
 }
 
-# record_extension disabled|enabled NAME
-record_extension() { grep -qxF "$1 $2" "$STATE" || echo "$1 $2" >>"$STATE"; }
-
 disabled_count=0
 while IFS= read -r ext; do
     [[ -z "$ext" ]] && continue
     if ! is_kept "$ext"; then
+        record setting "extension $ext" enabled
         if gnome-extensions disable "$ext" 2>/dev/null; then
-            record_extension disabled "$ext"
             echo "  disabled: $ext"
             # NB: $(( )) assignment, not ((var++)) -- the latter returns exit 1
             # when the pre-increment value is 0 and trips `set -e`.
@@ -147,17 +140,17 @@ done <<< "$ENABLED_EXTENSIONS"
 echo "  $disabled_count extensions disabled."
 
 echo "[4/5] Ensuring kept extensions are enabled..."
+INSTALLED_EXTENSIONS="$(gnome-extensions list 2>/dev/null)" || true
 for ext in "${KEEP_EXTENSIONS[@]}"; do
     grep -qxF "$ext" <<<"$ENABLED_EXTENSIONS" && continue
-    if gnome-extensions enable "$ext" 2>/dev/null; then
-        echo "  enabled: $ext"
-        record_extension enabled "$ext"
-    fi
+    # Only one that is installed can be turned on.
+    grep -qxF "$ext" <<<"$INSTALLED_EXTENSIONS" || continue
+    record setting "extension $ext" disabled
+    if gnome-extensions enable "$ext" 2>/dev/null; then echo "  enabled: $ext"; fi
 done
 
 echo "[5/5] Keeping the desktop out of swap and first in line for the CPU..."
-# "install" is a message helper in lib.sh, so call the real one.
-command install -D -m 644 "$SCRIPT_DIR/10-kickstart-desktop.conf" "$SLICE_DROPIN"
+put_own "$SCRIPT_DIR/10-kickstart-desktop.conf" "$SLICE_DROPIN" 644
 systemctl --user daemon-reload
 echo "  done: $SLICE_DROPIN"
 

@@ -32,25 +32,26 @@ effective() { sshd -T -C user=dev,host=x,addr=203.0.113.1 | grep -Ex "$1" >/dev/
 echo "--- no key: refuses and changes nothing"
 fresh; pkill -x sshd; rm -rf /run/sshd
 snapshot before
-ko module sshd/setup.sh
-has "no account that may log in over SSH has a usable key"; has "Nothing was changed"; lacks "password login off"
+ko module sshd/setup.sh; refused "no account that may log in over SSH has a usable key"; has "Nothing was changed"; lacks "password login off"
 snapshot after; same before after
 
 echo "--- keys that would not let anyone in"
 fresh; mkdir -m 700 /root/.ssh
 echo "command=\"echo Please login as ubuntu\" $(cat /root/k.pub)" >/root/.ssh/authorized_keys
-ko module sshd/setup.sh
-give_key; sed -i 's/^/expiry-time="20200101" /' /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh
-give_key; sed -i 's/^/#/' /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh
-give_key; chmod 666 /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh; has "ignored by sshd"
-give_key; echo 'AllowUsers root' >$D/20-allow.conf; ko module sshd/setup.sh
-give_key; echo 'AuthenticationMethods publickey,password' >$D/20-allow.conf; ko module sshd/setup.sh
+ko module sshd/setup.sh; code 3
+give_key; sed -i 's/^/expiry-time="20200101" /' /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh; code 3
+give_key; sed -i 's/^/#/' /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh; code 3
+give_key; chmod 666 /home/dev/.ssh/authorized_keys; ko module sshd/setup.sh; code 3; has "ignored by sshd"
+give_key; echo 'AllowUsers root' >$D/20-allow.conf; ko module sshd/setup.sh; code 3
+give_key; echo 'AuthenticationMethods publickey,password' >$D/20-allow.conf; ko module sshd/setup.sh; code 3
 [[ ! -e $D/00-kickstart.conf ]] || fail "the drop-in was written"
+
+echo Nonsense >$D/20-allow.conf; ko module sshd/setup.sh; refused "sshd already refuses its present settings"
 
 echo "--- connected over SSH without a key of one's own, while root has one"
 fresh; install -d -m 700 /root/.ssh; cp /root/k.pub /root/.ssh/authorized_keys
 ko as_dev "SSH_CONNECTION='198.51.100.7 5000 192.0.2.9 22' bash /tmp/modules/sshd/setup.sh"
-has "you are connected over SSH as dev"
+refused "you are connected over SSH as dev"
 
 echo "--- key in the place sshd is told to look, own port and AllowUsers stay"
 fresh; mkdir -p /etc/ssh/keys; cp /root/k.pub /etc/ssh/keys/dev
@@ -63,7 +64,7 @@ by_key 2222 dev || fail "the key does not work"
 ! by_password 2222 || fail "the password still works"
 ! by_key 2222 dev /root/other 2>/dev/null || fail "any key works"
 snapshot once; ok module sshd/setup.sh; snapshot twice; same once twice
-same before twice '00-kickstart.conf'
+same before twice '00-kickstart.conf|/state/kickstart/'
 ok module sshd/setup.sh --uninstall; snapshot after; same before after
 by_password 2222 || fail "the password does not work after uninstall"
 ok module sshd/setup.sh --uninstall; has "nothing to revert"
@@ -77,13 +78,26 @@ effective "permitrootlogin (without|prohibit)-password"
 ok module sshd/setup.sh; [[ $(grep -c Include /etc/ssh/sshd_config) == 1 ]] || fail "Include added twice"
 ok module sshd/setup.sh --uninstall; snapshot after; same before after
 
+echo "--- edits in kickstart's file are kept as a copy; no folder for it, before and after"
+fresh; give_key; rm -r $D; snapshot before
+ok module sshd/setup.sh; echo '# my note' >>$D/00-kickstart.conf
+ok module sshd/setup.sh --uninstall; grep -q 'my note' $D/00-kickstart.conf.bak-* || fail "the edit is lost"
+rm $D/00-kickstart.conf.bak-*; snapshot after; same before after
+fresh; give_key; rm -r $D; ok module sshd/setup.sh; ok module sshd/setup.sh --uninstall; [[ ! -e $D ]] || fail "$D is left"
+
+echo "--- a machine set up by v1.12.0: uninstall, also with a second install in between"
+for again in "" yes; do
+    fresh; give_key; snapshot before; ok last_module sshd/setup.sh; [[ -z "$again" ]] || ok module sshd/setup.sh
+    ok module sshd/setup.sh --uninstall; snapshot after; same before after; by_password 22 || fail "the password does not work after uninstall"
+done
+
 echo "--- a Match block of the user keeps passwords for some: said, not hidden"
 fresh; give_key; printf 'Match User root\n  PasswordAuthentication yes\n' >>/etc/ssh/sshd_config
 ok module sshd/setup.sh; has "password login is off, except for"; lacks "password login off, checked"
 
 echo "--- a failed restart is reported and undone"
 fresh; give_key; snapshot before; touch /tmp/restart-fails
-ko module sshd/setup.sh; has "sshd did not restart"; lacks "password login off"
+ko module sshd/setup.sh; code 1; [[ "$(reason)" == *"did not restart"* ]] || fail "the last error is not the reason"; lacks "password login off"
 snapshot after; same before after; by_password 22 || fail "the old settings are not back"
 
 echo "--- from v1.11.0 with a good backup"
@@ -105,12 +119,12 @@ cmp /etc/ssh/sshd_config /usr/share/openssh/sshd_config || fail "not the distrib
 by_key 22 dev; ! by_password 22 || fail "the password works"
 
 echo "--- from v1.11.0, no key: stays hardened as it was"
-fresh; ok old_module sshd/setup.sh; snapshot before; ko module sshd/setup.sh; snapshot after; same before after
+fresh; ok old_module sshd/setup.sh; snapshot before; ko module sshd/setup.sh; code 3; snapshot after; same before after
 effective "passwordauthentication no"
 
 echo "--- from v1.11.0, the original let passwords in through a Match block: not brought back"
 fresh; give_key; printf 'Match User dev\n  PasswordAuthentication yes\n' >>/etc/ssh/sshd_config; ok old_module sshd/setup.sh
-snapshot before; ko module sshd/setup.sh; has "allows password login for"; snapshot after; same before after
+snapshot before; ko module sshd/setup.sh; refused "allows password login for"; snapshot after; same before after
 
 echo "--- uninstall straight from v1.11.0, both kinds"
 fresh; cp /etc/ssh/sshd_config /root/own; ok old_module sshd/setup.sh; ok module sshd/setup.sh --uninstall

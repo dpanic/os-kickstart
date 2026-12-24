@@ -14,6 +14,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$REPO_DIR/lib.sh"
 parse_update_flag "$@"
+open_record sshd
 
 CONF=/etc/ssh/sshd_config
 BACKUP="$CONF.bak-kickstart"
@@ -30,8 +31,8 @@ ME="${SUDO_USER:-$(id -un)}"
 # A connection from outside, so that a Match for localhost does not decide the answer.
 read -r CLIENT_ADDR _ SERVER_ADDR _ <<<"${SSH_CONNECTION:-203.0.113.1 0 192.0.2.1 22}"
 
-TMP="$(mktemp -d)"
 CHANGED=false
+NEW_RECORD=true
 PORTS_CHANGED=false
 RUNNING=true
 
@@ -39,8 +40,8 @@ RUNNING=true
 # load_effective CONF USER: sshd's own answer for this account, into EFF.
 load_effective() {
     EFF="$(sudo "$SSHD" -T -f "$1" \
-        -C "user=$2,host=client.invalid,addr=$CLIENT_ADDR,laddr=$SERVER_ADDR,lport=22" 2>"$TMP/sshd.err")" \
-        || { error "sshd gives no answer for $2: $(cat "$TMP/sshd.err")"; return 1; }
+        -C "user=$2,host=client.invalid,addr=$CLIENT_ADDR,laddr=$SERVER_ADDR,lport=22" 2>"$WORK/sshd.err")" \
+        || { error "sshd gives no answer for $2: $(cat "$WORK/sshd.err")"; return 1; }
 }
 opt() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print }' <<<"$EFF"; }
 
@@ -208,7 +209,7 @@ in_force() {
         # Some builds come without GSSAPI and do not list it.
         [[ "$line" == GSSAPI* && -z "$(opt gssapiauthentication)" ]] && continue
         grep -qixF "$line" <<<"$EFF" || return 1
-    done <"$TMP/00-kickstart.conf"
+    done <"$WORK/00-kickstart.conf"
 }
 
 # ── Changing it, and back ─────────────────────────────────────────────────────
@@ -235,26 +236,22 @@ restart_sshd() {
 }
 
 save_state() {
-    sudo cp -p "$CONF" "$TMP/sshd_config"
-    if [[ -f "$DROPIN" ]]; then sudo cp -p "$DROPIN" "$TMP/dropin"; fi
+    sudo cp -p "$CONF" "$WORK/sshd_config"
+    if [[ -f "$DROPIN" ]]; then sudo cp -p "$DROPIN" "$WORK/dropin"; fi
+    if has_record; then NEW_RECORD=false; fi
     CHANGED=true
 }
 
 undo() {
     CHANGED=false
-    error "putting the SSH settings back as they were"
-    sudo cp -p "$TMP/sshd_config" "$CONF"
-    if [[ -f "$TMP/dropin" ]]; then sudo cp -p "$TMP/dropin" "$DROPIN"; else sudo rm -f "$DROPIN"; fi
+    warn "putting the SSH settings back as they were"
+    sudo cp -p "$WORK/sshd_config" "$CONF"
+    if [[ -f "$WORK/dropin" ]]; then sudo cp -p "$WORK/dropin" "$DROPIN"; else sudo rm -f "$DROPIN"; fi
+    if [[ "$NEW_RECORD" == true ]]; then undo_recorded >/dev/null; fi
     restart_sshd || error "sshd did not come back up. Do not close this session; look at: journalctl -u ssh"
 }
 
-on_exit() {
-    local rc=$?
-    if [[ "$CHANGED" == true ]]; then undo; fi
-    sudo rm -rf "$TMP"
-    exit "$rc"
-}
-trap on_exit EXIT
+on_exit() { if [[ "$CHANGED" == true ]]; then undo; fi; }
 trap 'exit 130' INT TERM
 
 # find_original: for a machine where an old kickstart replaced the whole file. Sets MAIN and FROM.
@@ -288,25 +285,27 @@ if [[ "$UNINSTALL" == true ]]; then
     echo ""
     if [[ ! -f "$DROPIN" && "$REPLACED" == false ]] && ! grep -qxF "$INCLUDE_LINE" "$CONF"; then
         skip "the hardening is not applied, nothing to revert"
+        undo_recorded
         exit 0
     fi
-    BEFORE="$(listening "$CONF")" || { error "sshd cannot read its present settings: $(sudo "$SSHD" -t 2>&1)"; exit 1; }
+    BEFORE="$(listening "$CONF")" || refuse "sshd cannot read its present settings. Nothing was changed. It says: $(sudo "$SSHD" -t 2>&1)"
     if [[ "$REPLACED" == true ]] && ! find_original; then
-        error "no backup of your sshd_config and no default at $DISTRO_CONF. Nothing was changed."
-        exit 1
+        refuse "no backup of your sshd_config and no default at $DISTRO_CONF. Nothing was changed."
     fi
     save_state
+    if has_record && ! is_ours "$DROPIN"; then move_aside "$DROPIN"; fi
     sudo rm -f "$DROPIN"
     if [[ "$REPLACED" == true ]]; then
         sudo cp "$MAIN" "$CONF"
     else
         sudo sed -i "\\|^${INCLUDE_LINE}\$|d" "$CONF"
     fi
-    if ! sudo "$SSHD" -t; then exit 1; fi
+    if ! sudo "$SSHD" -t; then error "sshd refuses the settings without kickstart's file"; exit 1; fi
     AFTER="$(listening "$CONF")"
     [[ "$(ports "$BEFORE")" == "$(ports "$AFTER")" ]] || PORTS_CHANGED=true
     if ! restart_sshd; then error "sshd did not restart"; exit 1; fi
     CHANGED=false
+    undo_recorded
     if [[ "$REPLACED" == true ]]; then
         sudo rm -f "$BACKUP"
         remove "$FROM"
@@ -329,83 +328,75 @@ echo ""
 
 echo "[1/3] Checking who can log in with a key..."
 if ! problem="$(sudo "$SSHD" -t 2>&1)"; then
-    error "sshd already refuses its present settings. Nothing was changed. It says:
+    refuse "sshd already refuses its present settings. Nothing was changed. It says:
 $problem"
-    exit 1
 fi
 
-cp "$SCRIPT_DIR/00-kickstart.conf" "$TMP/00-kickstart.conf"
+cp "$SCRIPT_DIR/00-kickstart.conf" "$WORK/00-kickstart.conf"
 MAIN="$CONF"
 if [[ "$REPLACED" == true ]] && ! find_original; then
-    error "an older kickstart replaced $CONF and there is no original to go back to. It stays as it is; password login is off in it."
-    exit 1
+    refuse "an older kickstart replaced $CONF and there is no original to go back to. It stays as it is; password login is off in it."
 fi
 
 # The settings as they will be: kickstart's lines first, then the user's file.
-{ echo "Include $TMP/00-kickstart.conf"; sudo cat "$MAIN"; } >"$TMP/candidate"
-if ! problem="$(sudo "$SSHD" -t -f "$TMP/candidate" 2>&1)"; then
-    error "sshd would refuse the new settings. Nothing was changed. It says:
+{ echo "Include $WORK/00-kickstart.conf"; sudo cat "$MAIN"; } >"$WORK/candidate"
+if ! problem="$(sudo "$SSHD" -t -f "$WORK/candidate" 2>&1)"; then
+    refuse "sshd would refuse the new settings. Nothing was changed. It says:
 $problem"
-    exit 1
 fi
 
-KEY_USERS="$(who_can "$TMP/candidate")"
+KEY_USERS="$(who_can "$WORK/candidate")"
 if [[ -z "$KEY_USERS" ]]; then
-    error "no account that may log in over SSH has a usable key, so without a password nobody could log in.
+    refuse "no account that may log in over SSH has a usable key, so without a password nobody could log in.
   Nothing was changed. From your own computer run:  ssh-copy-id $ME@<this machine>
   then run this again."
-    exit 1
 fi
 if ! grep -qxF "$ME" <<<"$KEY_USERS"; then
     if [[ -n "${SSH_CONNECTION:-}" ]]; then
-        error "you are connected over SSH as $ME, and $ME could not log in again without a password.
+        refuse "you are connected over SSH as $ME, and $ME could not log in again without a password.
   Nothing was changed. From your own computer run:  ssh-copy-id $ME@<this machine>"
-        exit 1
     fi
     warn "$ME has no usable key and will not be able to log in over SSH, only: $(xargs <<<"$KEY_USERS")"
 fi
 echo "  login by key works for: $(xargs <<<"$KEY_USERS")"
-EXCEPTIONS="$(password_exceptions "$TMP/candidate" | sed "s|$TMP/candidate|$CONF|" | sort -u)"
+EXCEPTIONS="$(password_exceptions "$WORK/candidate" | sed "s|$WORK/candidate|$CONF|" | sort -u)"
 
 BEFORE="$(listening "$CONF")"
 if [[ -f "$DROPIN" ]]; then
     # Ports kept from an earlier run (below) stay until the user deletes the line.
-    grep '^Port ' "$DROPIN" >>"$TMP/00-kickstart.conf" || true
+    grep '^Port ' "$DROPIN" >>"$WORK/00-kickstart.conf" || true
 fi
 if [[ "$REPLACED" == true ]]; then
     # Going back to the user's own file must not cut anyone off or let more people in.
     if [[ -n "$EXCEPTIONS" ]]; then
-        error "your own sshd_config allows password login for: $(paste -sd, <<<"$EXCEPTIONS")
+        refuse "your own sshd_config allows password login for: $(paste -sd, <<<"$EXCEPTIONS")
   kickstart's old file stays in place and keeps it off. Nothing was changed."
-        exit 1
     fi
     if grep -qxF "$ME" <<<"$(who_can "$CONF")" && ! grep -qxF "$ME" <<<"$KEY_USERS"; then
-        error "$ME can log in now and could not with your own sshd_config (AllowUsers or similar). Nothing was changed."
-        exit 1
+        refuse "$ME can log in now and could not with your own sshd_config (AllowUsers or similar). Nothing was changed."
     fi
-    AFTER="$(listening "$TMP/candidate")"
+    AFTER="$(listening "$WORK/candidate")"
     if ! grep -qE '^(0\.0\.0\.0|\[::\]):' <<<"$AFTER"; then
         if [[ -n "${SSH_CONNECTION:-}" ]] && ! grep -qF "$SERVER_ADDR" <<<"$AFTER"; then
-            error "your own sshd_config does not listen on $SERVER_ADDR, the address you are connected to. Nothing was changed."
-            exit 1
+            refuse "your own sshd_config does not listen on $SERVER_ADDR, the address you are connected to. Nothing was changed."
         fi
         warn "with your own sshd_config sshd listens only on: $(xargs <<<"$AFTER")"
     fi
     for port in $(comm -23 <(ports "$BEFORE" | sort) <(ports "$AFTER" | sort)); do
         printf '# This machine answered on port %s until now. Delete the line once the other port works for you.\nPort %s\n' \
-            "$port" "$port" >>"$TMP/00-kickstart.conf"
+            "$port" "$port" >>"$WORK/00-kickstart.conf"
         warn "your own sshd_config uses port $(ports "$AFTER" | xargs); port $port stays open too, see $DROPIN"
     done
 fi
 
 echo "[2/3] Writing $DROPIN..."
 save_state
-sudo install -d -m 755 "$(dirname "$DROPIN")"
-sudo install -m 644 "$TMP/00-kickstart.conf" "$DROPIN"
+put_own "$WORK/00-kickstart.conf" "$DROPIN" 644
 if [[ "$REPLACED" == true ]]; then sudo cp "$MAIN" "$CONF"; fi
 if ! in_force; then
     # No Include in the user's file, or something before it has the first word.
     if ! grep -qxF "$INCLUDE_LINE" "$CONF"; then
+        record line "$CONF" "$INCLUDE_LINE"
         sudo sed -i "1i $INCLUDE_LINE" "$CONF"
         echo "  added one line at the top of $CONF so that sshd reads it"
     fi
@@ -424,6 +415,7 @@ if ! restart_sshd; then
     exit 1
 fi
 CHANGED=false
+close_record
 if [[ "$REPLACED" == true ]]; then
     sudo rm -f "$BACKUP"
     echo "  $FROM"

@@ -44,7 +44,10 @@ echo ""
 if [[ "$UNINSTALL" == true ]]; then
     if want "ncdu"; then
         echo "[REMOVE] ncdu..."
-        if command -v ncdu &>/dev/null; then
+        open_record terminal-ncdu
+        if has_record; then
+            undo_recorded
+        elif command -v ncdu &>/dev/null; then
             remove "removing ncdu"
             if is_macos; then brew_remove ncdu; else apt_remove ncdu; fi
         else
@@ -59,6 +62,7 @@ fi
 
 if want "ncdu"; then
     next "ncdu"
+    open_record terminal-ncdu
 
     if command -v ncdu &>/dev/null; then
         skip "ncdu $(ncdu --version 2>/dev/null | head -1 || echo '?') already installed"
@@ -66,6 +70,7 @@ if want "ncdu"; then
         install "installing ncdu"
         pkg_install ncdu
     fi
+    close_record
 fi
 
 echo ""

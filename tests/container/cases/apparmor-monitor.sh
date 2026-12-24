@@ -9,6 +9,9 @@ monitor() { as_dev "sudo bash /tmp/modules/apparmor/monitor.sh $*" >/tmp/out 2>&
 check=/usr/local/bin/apparmor-monitor.sh
 state=/var/lib/apparmor-monitor
 
+echo "== refusals"
+refuses_without_address apparmor/monitor.sh
+
 echo "== install, update and again, with the stored webhook"
 monitor "$hook" || { cat /tmp/out; fail "install failed"; }
 file_lacks /tmp/out SECRET123
@@ -53,11 +56,26 @@ bash $check
 file_has /tmp/posts "DENIED"
 [[ "$(cat $state/last-check)" != 1 ]] || fail "the period did not move after a sent alert"
 
+address_hidden "$hook"
+takes_address_from_environment apparmor/monitor.sh $state/webhook-url
+
 echo "== uninstall without a webhook"
 monitor --uninstall || { cat /tmp/out; fail "uninstall failed"; }
-[[ ! -e $state ]] || fail "$state is still there"
+[[ ! -e $state && ! -e /var/lib/kickstart ]] || fail "$state or the record is still there"
 snapshot after
 same before after
+monitor "$hook"; echo my-profile >>$state/ignore-profiles; monitor --uninstall
+file_has "$(ls $state-ignore-profiles.bak-*)" my-profile
+rm $state-ignore-profiles.bak-*; snapshot after; same before after
+
+echo "== a machine set up by v1.12.0: uninstall, and an update in between"
+for u in "" --update; do
+    bash /old/v1.12.0/modules/apparmor/monitor.sh "$hook" >/dev/null 2>&1
+    [[ -z "$u" ]] || monitor $u || { cat /tmp/out; fail "update failed"; }
+    monitor --uninstall || { cat /tmp/out; fail "uninstall failed"; }
+    [[ ! -e $state ]] || fail "$state of v1.12.0 is still there"
+    snapshot after; same before after
+done
 
 echo "== a webhook that does not answer is not a failed install"
 echo 000 >/tmp/http-code
