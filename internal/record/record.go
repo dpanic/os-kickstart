@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 // State says where the records are.

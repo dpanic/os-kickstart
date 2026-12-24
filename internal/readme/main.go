@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 const (

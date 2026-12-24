@@ -245,9 +245,10 @@ save_state() {
 undo() {
     CHANGED=false
     warn "putting the SSH settings back as they were"
+    # First, it would delete the file that v1.12.0 had put there.
+    if [[ "$NEW_RECORD" == true ]]; then undo_recorded >/dev/null; fi
     sudo cp -p "$WORK/sshd_config" "$CONF"
     if [[ -f "$WORK/dropin" ]]; then sudo cp -p "$WORK/dropin" "$DROPIN"; else sudo rm -f "$DROPIN"; fi
-    if [[ "$NEW_RECORD" == true ]]; then undo_recorded >/dev/null; fi
     restart_sshd || error "sshd did not come back up. Do not close this session; look at: journalctl -u ssh"
 }
 

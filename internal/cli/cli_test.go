@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/modules/modulestest"
-	"github.com/dpanic/os-kickstart/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules/modulestest"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
 )
 
 const secret = "https://hooks.example.com/services/s3cr3t"
@@ -241,7 +241,7 @@ func TestProfile_Mistakes(t *testing.T) {
 func TestInputs(t *testing.T) {
 	items := []modules.Module{{ID: "git", Inputs: []string{modules.InputGitIdentity}}, {ID: "alarm", Root: true, Inputs: []string{modules.InputWebhook}}}
 	scripts := map[string]string{
-		"git": `echo "$KICKSTART_USER_NAME, $KICKSTART_USER_EMAIL" >$M/git`, "alarm": `echo "$KICKSTART_WEBHOOK" >$M/alarm`,
+		"git": `echo "$KICKSTART_USER_NAME, $KICKSTART_USER_EMAIL" >$M/git`, "alarm": `cat >$M/alarm`,
 	}
 	t.Run("missing", func(t *testing.T) {
 		m := newMachine(t, scripts, items...)

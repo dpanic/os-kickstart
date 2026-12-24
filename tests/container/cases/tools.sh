@@ -54,6 +54,11 @@ for order in "shell-fzf:fzf terminal-zoxide:zoxide" "terminal-zoxide:zoxide shel
     ok item ${two%:*} ${two#*:} --uninstall; snapshot after; same own after
 done
 
+echo "--- a ~/.zshrc that zoxide made and the user went on with"
+ok module $T zoxide; as_dev 'echo "alias mine=1" >>~/.zshrc'; ok module $T zoxide --uninstall
+[[ "$(cat $H/.zshrc)" == "alias mine=1" ]] || { ls -la $H; fail ".zshrc is not the user's lines"; }
+! compgen -G "$H/.zshrc.bak-*" || fail "a copy nobody needs"; rm $H/.zshrc
+
 echo "--- a ~/.zshrc of the user's own"
 as_dev 'echo "alias mine=1" >~/.zshrc'; snapshot own
 ok module $T zoxide; [[ "$(tail -n 1 $H/.zshrc)" == "$LINE" ]] || fail "no line at the end"

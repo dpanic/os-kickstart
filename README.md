@@ -152,7 +152,7 @@ Before each release the module scripts run in containers of Ubuntu 24.04 and 26.
 ## Build it yourself
 
 ```bash
-go install github.com/dpanic/os-kickstart@latest   # or, from a clone:
+go install github.com/dpanic/os-kickstart/v2@latest  # or, from a clone:
 make build
 make test
 tests/container/run.sh 26.04                       # the module scripts, needs Docker

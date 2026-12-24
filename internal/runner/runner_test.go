@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/runner"
+	"github.com/dpanic/os-kickstart/v2/internal/runner"
 )
 
 func writeScript(t *testing.T, dir, relPath, content string) string {

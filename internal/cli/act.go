@@ -13,10 +13,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/sudo"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/sudo"
 	"golang.org/x/term"
 )
 
@@ -106,7 +105,7 @@ func (c Config) explain(items []modules.Module, mode engine.Mode) {
 		switch {
 		case m.Root:
 			line("sudo", "yes, the whole script runs as root")
-		case m.AsksSudo(c.OS, mode == engine.Uninstall, detect.Found):
+		case c.Engine.AsksSudo(m, mode):
 			line("sudo", "yes, for some of its commands")
 		default:
 			line("sudo", "no")
@@ -254,7 +253,7 @@ func (c Config) execute(ctx context.Context, items []modules.Module, mode engine
 	r.Plan(items, mode, in)
 	defer context.AfterFunc(ctx, r.Stop)()
 
-	if names := engine.AskSudo(items, mode); len(names) > 0 && !sudo.Ready() {
+	if names := c.Engine.AskSudo(items, mode); len(names) > 0 && !sudo.Ready() {
 		p := &sudo.Prompt{}
 		p.SetStdin(c.In)
 		p.SetStdout(c.Out)

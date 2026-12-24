@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dpanic/os-kickstart/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
 )
 
 type gitInfoModel struct {

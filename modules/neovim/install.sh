@@ -103,7 +103,8 @@ install_nvim_linux() {
         error "the downloaded neovim does not run on this machine. Nothing was changed."
         exit 1
     fi
-    record_tree "$NVIM_INSTALL_DIR"
+    # A folder that was there before is the user's, also after an update.
+    [[ -d "$NVIM_INSTALL_DIR" ]] || record_tree "$NVIM_INSTALL_DIR"
     sudo rm -rf "$NVIM_INSTALL_DIR"
     sudo cp -r "$WORK/$NVIM_BUILD" "$NVIM_INSTALL_DIR"
     put_link "$NVIM_INSTALL_DIR/bin/nvim" /usr/local/bin/nvim

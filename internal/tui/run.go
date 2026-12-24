@@ -8,7 +8,7 @@ import (
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/dpanic/os-kickstart/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
 )
 
 // Run shows the menu, runs what was picked and returns the exit code of the program.
