@@ -4,7 +4,7 @@
 # Tunes: nf_conntrack_max, tcp_max_tw_buckets, fs.file-max, NET_RX softirq budget
 #
 # Sourceable: the pure kickstart_netdev_* helpers below are unit-tested against a fake
-# /boot via KICKSTART_BOOT (see modules/kernel/netdev-budget-test.sh), so the imperative
+# /boot via KICKSTART_BOOT (see tests/kernel/netdev-budget-test.sh), so the imperative
 # body lives in kickstart_autotune_main() behind the main guard at the bottom.
 
 # ── NET_RX softirq budget ─────────────────────────────────────────────────────
@@ -58,6 +58,35 @@ kickstart_netdev_apply() {
     fi
 }
 
+# NIC ring buffers - set to hardware max for each active interface
+kickstart_ring_buffers() {
+    local iface rings rx_max rx_cur tx_max
+    if ! command -v ethtool >/dev/null 2>&1; then
+        echo "ethtool is not installed, ring buffers left as they are."
+        return 0
+    fi
+    for iface in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -vE '^(lo|docker|br-|veth|tap|virbr)'); do
+        # Wi-Fi, WireGuard and the like have no ring settings; the next card may.
+        if ! rings=$(ethtool -g "$iface" 2>/dev/null); then
+            echo "$iface has no ring buffer settings, skipped."
+            continue
+        fi
+        rx_max=$(awk '/^RX:/{print $2; exit}' <<<"$rings")
+        rx_cur=$(awk '/Current/{c=1} c && /^RX:/{print $2; exit}' <<<"$rings")
+        tx_max=$(awk '/^TX:/{print $2; exit}' <<<"$rings")
+        case "$rx_max$rx_cur$tx_max" in
+            ''|*[!0-9]*) echo "$iface has no ring buffer settings, skipped."; continue ;;
+        esac
+        if [ "$rx_cur" -lt "$rx_max" ]; then
+            echo "Setting $iface ring buffer RX=$rx_max TX=$tx_max (was RX=$rx_cur)"
+            ethtool -G "$iface" rx "$rx_max" tx "$tx_max" 2>/dev/null ||
+                echo "Warning: $iface refused the new ring buffer size"
+        else
+            echo "$iface ring buffer already at max ($rx_cur), nothing to do."
+        fi
+    done
+}
+
 kickstart_autotune_main() {
     MIN_CONNTRACK=65536
     PER_GB=65536
@@ -102,19 +131,7 @@ kickstart_autotune_main() {
     # NET_RX softirq budget - restore the kernel defaults
     kickstart_netdev_apply
 
-    # NIC ring buffers - set to hardware max for each active interface
-    for IFACE in $(ip -o link show up | awk -F': ' '{print $2}' | grep -vE '^(lo|docker|br-|veth|tap|virbr)'); do
-        RX_MAX=$(ethtool -g "$IFACE" 2>/dev/null | awk '/Pre-set/,/Current/' | awk '/^RX:/{print $2}' | head -1)
-        RX_CUR=$(ethtool -g "$IFACE" 2>/dev/null | awk '/Current/,0' | awk '/^RX:/{print $2}' | head -1)
-        TX_MAX=$(ethtool -g "$IFACE" 2>/dev/null | awk '/Pre-set/,/Current/' | awk '/^TX:/{print $2}' | head -1)
-
-        if [ -n "$RX_MAX" ] && [ -n "$RX_CUR" ] && [ "$RX_CUR" -lt "$RX_MAX" ] 2>/dev/null; then
-            echo "Setting $IFACE ring buffer RX=$RX_MAX TX=$TX_MAX (was RX=$RX_CUR)"
-            ethtool -G "$IFACE" rx "$RX_MAX" tx "${TX_MAX:-$RX_MAX}" 2>/dev/null || true
-        else
-            echo "$IFACE ring buffer already at max ($RX_CUR), nothing to do."
-        fi
-    done
+    kickstart_ring_buffers
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

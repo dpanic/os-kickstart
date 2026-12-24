@@ -10,7 +10,7 @@ import (
 func TestNetdevBudgetScript(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	cmd := exec.Command("bash", filepath.Join(root, "modules", "kernel", "netdev-budget-test.sh"))
+	cmd := exec.Command("bash", filepath.Join(root, "tests", "kernel", "netdev-budget-test.sh"))
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("netdev-budget-test.sh: %v\n%s", err, out)

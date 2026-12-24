@@ -2,6 +2,8 @@
 # Pin performance + cap at nominal; boost stays 1 or PPD per-policy boost writes EINVAL.
 
 kickstart_cpu_sysfs() { printf '%s\n' "${KICKSTART_SYSFS:-/sys}"; }
+# The settings from before the first pin: "policy0 governor min max", "boost N", "profile NAME".
+kickstart_cpu_state() { printf '%s\n' "${KICKSTART_STATE:-/var/lib/kickstart/cpu-governor}"; }
 
 # Portable/laptop/tablet/convertible — skip the pin (heat + battery).
 kickstart_cpu_is_laptop() {
@@ -80,6 +82,27 @@ kickstart_cpu_write_range() {
     fi
 }
 
+# Only the first call writes: later ones would record the pin itself.
+kickstart_cpu_remember() {
+    local state pol
+    state=$(kickstart_cpu_state)
+    [[ -e "$state" ]] && return 0
+    mkdir -p "$(dirname "$state")"
+    {
+        for pol in "$1/devices/system/cpu/cpufreq"/policy*; do
+            [[ -e "$pol/scaling_governor" ]] || continue
+            echo "${pol##*/} $(<"$pol/scaling_governor") $(<"$pol/scaling_min_freq") $(<"$pol/scaling_max_freq")"
+        done
+        if [[ -f "$1/devices/system/cpu/cpufreq/boost" ]]; then
+            echo "boost $(<"$1/devices/system/cpu/cpufreq/boost")"
+        fi
+        if [[ -z "${KICKSTART_SYSFS:-}" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
+            echo "profile $(powerprofilesctl get 2>/dev/null)"
+        fi
+    } >"$state.new"
+    mv "$state.new" "$state"
+}
+
 kickstart_cpu_apply() {
     local sysfs pol max min boost
     sysfs=$(kickstart_cpu_sysfs)
@@ -91,6 +114,7 @@ kickstart_cpu_apply() {
         echo "laptop chassis, skip CPU pin (KICKSTART_CPU_GOVERNOR=force to override)"
         return 0
     fi
+    kickstart_cpu_remember "$sysfs"
     if [[ -z "${KICKSTART_SYSFS:-}" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
         powerprofilesctl set performance >/dev/null 2>&1 || true
     fi
@@ -110,15 +134,29 @@ kickstart_cpu_apply() {
 }
 
 kickstart_cpu_revert() {
-    local sysfs pol
+    local sysfs state pol gov min max
     sysfs=$(kickstart_cpu_sysfs)
+    state=$(kickstart_cpu_state)
+    # Never pinned here, so there is nothing to put back.
+    if [[ ! -s "$state" ]] && kickstart_cpu_is_laptop; then return 0; fi
     for pol in "$sysfs/devices/system/cpu/cpufreq"/policy*; do
         [[ -e "$pol/scaling_governor" ]] || continue
-        if grep -qw powersave "$pol/scaling_available_governors" 2>/dev/null; then
-            printf 'powersave\n' >"$pol/scaling_governor"
+        read -r gov min max < <(awk -v p="${pol##*/}" '$1 == p { print $2, $3, $4 }' "$state" 2>/dev/null) || true
+        if [[ -z "$gov" ]]; then
+            # Pinned by v1.11.0, which kept no record. schedutil is Ubuntu's default; the pstate
+            # drivers do not offer it, and their powersave is the balanced one.
+            gov=powersave
+            if grep -qw schedutil "$pol/scaling_available_governors" 2>/dev/null; then gov=schedutil; fi
+            min=$(<"$pol/cpuinfo_min_freq") max=$(<"$pol/cpuinfo_max_freq")
         fi
-        kickstart_cpu_write_range "$pol" "$(<"$pol/cpuinfo_min_freq")" "$(<"$pol/cpuinfo_max_freq")"
+        if grep -qw -- "$gov" "$pol/scaling_available_governors" 2>/dev/null; then
+            printf '%s\n' "$gov" >"$pol/scaling_governor"
+        fi
+        kickstart_cpu_write_range "$pol" "$min" "$max"
     done
+    if grep -qx 'boost 0' "$state" 2>/dev/null; then
+        printf '0\n' >"$sysfs/devices/system/cpu/cpufreq/boost" || true
+    fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

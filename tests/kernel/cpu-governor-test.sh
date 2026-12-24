@@ -1,9 +1,10 @@
 #!/bin/bash
 # Table-driven tests for cpu-governor.sh against a fake sysfs tree.
+# shellcheck disable=SC2034 # the variables are read by the script this file sources
 set -uo pipefail
 
-SRC="$(dirname "${BASH_SOURCE[0]}")/cpu-governor.sh"
-# shellcheck source=cpu-governor.sh
+SRC="$(dirname "${BASH_SOURCE[0]}")/../../modules/kernel/cpu-governor.sh"
+# shellcheck source=../../modules/kernel/cpu-governor.sh
 source "$SRC"
 [[ $(type -t kickstart_cpu_preboost_max_khz) == function ]] || {
     echo "cannot load kickstart_cpu_preboost_max_khz from $SRC"
@@ -83,6 +84,7 @@ printf '3007258\n' >"$tmp5/devices/system/cpu/cpufreq/policy1/amd_pstate_lowest_
 printf '0\n' >"$tmp5/devices/system/cpu/cpufreq/boost"
 printf '3\n' >"$tmp5/class/dmi/id/chassis_type"
 KICKSTART_SYSFS="$tmp5"
+KICKSTART_STATE="$tmp5/state"
 unset KICKSTART_CPU_GOVERNOR || true
 kickstart_cpu_apply
 check 1 "$(cat "$tmp5/devices/system/cpu/cpufreq/boost")" "boost enabled"
@@ -94,6 +96,7 @@ kickstart_cpu_revert
 check powersave "$(cat "$tmp5/devices/system/cpu/cpufreq/policy0/scaling_governor")" "revert governor"
 check 414795 "$(cat "$tmp5/devices/system/cpu/cpufreq/policy0/scaling_min_freq")" "revert min"
 check 5737986 "$(cat "$tmp5/devices/system/cpu/cpufreq/policy0/scaling_max_freq")" "revert max = turbo range"
+check 0 "$(cat "$tmp5/devices/system/cpu/cpufreq/boost")" "boost put back"
 
 echo "TEST 6 -- laptop apply is a no-op"
 tmp6=$(mktemp -d)
@@ -102,10 +105,37 @@ printf '9\n' >"$tmp6/class/dmi/id/chassis_type"
 printf '0\n' >"$tmp6/devices/system/cpu/cpufreq/boost"
 printf 'powersave\n' >"$tmp6/devices/system/cpu/cpufreq/policy0/scaling_governor"
 KICKSTART_SYSFS="$tmp6"
+KICKSTART_STATE="$tmp6/state"
 unset KICKSTART_CPU_GOVERNOR || true
 kickstart_cpu_apply
 check powersave "$(cat "$tmp6/devices/system/cpu/cpufreq/policy0/scaling_governor")" "laptop leaves governor"
 check 0 "$(cat "$tmp6/devices/system/cpu/cpufreq/boost")" "laptop leaves boost"
+
+check no "$([[ -e "$tmp6/state" ]] && echo yes || echo no)" "laptop records nothing"
+kickstart_cpu_revert
+check powersave "$(cat "$tmp6/devices/system/cpu/cpufreq/policy0/scaling_governor")" "laptop revert changes nothing"
+
+echo "TEST 7 -- the governor and range from before the first pin come back"
+tmp7=$(mktemp -d)
+make_policy "$tmp7" 0 400000 5000000 800000 4500000
+printf 'conservative ondemand powersave performance schedutil\n' >"$tmp7/devices/system/cpu/cpufreq/policy0/scaling_available_governors"
+printf 'schedutil\n' >"$tmp7/devices/system/cpu/cpufreq/policy0/scaling_governor"
+printf '3\n' >"$tmp7/class/dmi/id/chassis_type"
+KICKSTART_SYSFS="$tmp7"
+KICKSTART_STATE="$tmp7/state"
+kickstart_cpu_apply
+kickstart_cpu_apply
+check performance "$(cat "$tmp7/devices/system/cpu/cpufreq/policy0/scaling_governor")" "pinned"
+kickstart_cpu_revert
+check schedutil "$(cat "$tmp7/devices/system/cpu/cpufreq/policy0/scaling_governor")" "governor put back after two runs"
+check 800000 "$(cat "$tmp7/devices/system/cpu/cpufreq/policy0/scaling_min_freq")" "min put back"
+check 4500000 "$(cat "$tmp7/devices/system/cpu/cpufreq/policy0/scaling_max_freq")" "max put back"
+
+echo "TEST 8 -- pinned by v1.11.0, no record: Ubuntu's default, not the lowest clock"
+rm -f "$tmp7/state"
+printf 'performance\n' >"$tmp7/devices/system/cpu/cpufreq/policy0/scaling_governor"
+kickstart_cpu_revert
+check schedutil "$(cat "$tmp7/devices/system/cpu/cpufreq/policy0/scaling_governor")" "schedutil where the driver has it"
 
 echo
 [[ $fail -eq 0 ]] && echo "PASS" || echo "FAIL"
