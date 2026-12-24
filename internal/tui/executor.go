@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -13,7 +12,10 @@ import (
 	"github.com/dpanic/os-kickstart/internal/runner"
 )
 
-const maxOutputLines = 5
+const (
+	maxOutputLines = 5
+	maxOutputWidth = 80
+)
 
 // scriptNeedsWebhookArg reports whether the module script takes the
 // webhook URL as its first positional argument. Keep in sync with
@@ -28,42 +30,26 @@ func scriptNeedsWebhookArg(script string) bool {
 
 type executorModel struct {
 	groups   []modules.ScriptGroup
-	results  []runner.Result
+	results  []scriptResult
 	current  int
 	output   []string // last N lines of current script
 	spinner  spinner.Model
 	progress progress.Model
-	done     bool
+	stopping bool // no further script starts
 
 	// Execution context
-	tmpDir     string
-	mode       string
+	job        *job
+	mode       mode
 	env        map[string]string
 	webhookURL string
-	program    *tea.Program
 }
 
 func newExecutorModel(
-	selected []modules.Module,
-	tmpDir string,
-	modeFlag string,
+	j *job,
+	m mode,
 	env map[string]string,
 	webhookURL string,
 ) executorModel {
-	groups := modules.GroupByScript(selected)
-
-	// Skip webhook-requiring scripts if no webhook URL provided
-	if webhookURL == "" {
-		filtered := make([]modules.ScriptGroup, 0, len(groups))
-		for _, g := range groups {
-			if scriptNeedsWebhookArg(g.Script) {
-				continue
-			}
-			filtered = append(filtered, g)
-		}
-		groups = filtered
-	}
-
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(ColorAccent)
@@ -71,23 +57,18 @@ func newExecutorModel(
 	p := progress.New(progress.WithDefaultGradient())
 
 	return executorModel{
-		groups:     groups,
-		results:    make([]runner.Result, 0, len(groups)),
+		groups:     j.groups,
 		spinner:    s,
 		progress:   p,
-		tmpDir:     tmpDir,
-		mode:       modeFlag,
+		job:        j,
+		mode:       m,
 		env:        env,
 		webhookURL: webhookURL,
 	}
 }
 
-// Init uses a pointer receiver so the "no groups -> immediately done"
-// shortcut actually mutates the embedded executorModel; with a value
-// receiver the assignment to m.done was on a copy (staticcheck SA4005).
-func (m *executorModel) Init() tea.Cmd {
+func (m executorModel) Init() tea.Cmd {
 	if len(m.groups) == 0 {
-		m.done = true
 		return func() tea.Msg { return allDoneMsg{} }
 	}
 	return tea.Batch(m.spinner.Tick, m.runCurrent())
@@ -117,8 +98,7 @@ func (m executorModel) Update(msg tea.Msg) (executorModel, tea.Cmd) {
 		m.current++
 		m.output = nil
 
-		if m.current >= len(m.groups) {
-			m.done = true
+		if m.stopping || m.current >= len(m.groups) {
 			return m, func() tea.Msg { return allDoneMsg{} }
 		}
 		return m, m.runCurrent()
@@ -138,7 +118,11 @@ func (m executorModel) View() string {
 	var b strings.Builder
 
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent)
-	b.WriteString(titleStyle.Render("  Running scripts...") + "\n\n")
+	title := "  Running scripts..."
+	if m.stopping {
+		title = "  Stopping, waiting for the script to end..."
+	}
+	b.WriteString(titleStyle.Render(title) + "\n\n")
 
 	for i, g := range m.groups {
 		var icon string
@@ -146,7 +130,7 @@ func (m executorModel) View() string {
 
 		switch {
 		case i < m.current:
-			if m.results[i].ExitCode == 0 {
+			if m.results[i].ok() {
 				icon = OKStyle.Render("  \u2713 ")
 			} else {
 				icon = ErrorStyle.Render("  \u2717 ")
@@ -170,11 +154,7 @@ func (m executorModel) View() string {
 		// Show live output for current script
 		if i == m.current && len(m.output) > 0 {
 			for _, line := range m.output {
-				truncated := line
-				if len(truncated) > 80 {
-					truncated = truncated[:77] + "..."
-				}
-				b.WriteString(MutedStyle.Render("    \u2502 "+truncated) + "\n")
+				b.WriteString(MutedStyle.Render("    \u2502 "+truncate(line, maxOutputWidth)) + "\n")
 			}
 		}
 	}
@@ -197,44 +177,30 @@ func (m executorModel) runCurrent() tea.Cmd {
 	}
 
 	g := m.groups[m.current]
-	tmpDir := m.tmpDir
-	modeFlag := m.mode
-	env := m.env
-	sudo := g.NeedsSudo
-	webhookURL := m.webhookURL
-	prog := m.program
-
+	j := m.job
+	params := runner.Params{
+		TmpDir:     j.tmpDir,
+		Script:     g.Script,
+		Components: g.Components,
+		Mode:       m.mode.Flag(),
+		Env:        m.env,
+		LogDir:     j.logDir,
+		Sudo:       g.NeedsSudo,
+		OnLine:     func(line string) { j.send(scriptOutputMsg{module: g.Script, line: line}) },
+	}
 	// Webhook-requiring scripts: URL is passed as the first positional arg.
-	components := g.Components
-	if scriptNeedsWebhookArg(g.Script) && webhookURL != "" {
-		components = []string{webhookURL}
+	if scriptNeedsWebhookArg(g.Script) && m.webhookURL != "" && m.mode != modeUninstall {
+		params.Components = []string{m.webhookURL}
 	}
 
-	return func() tea.Msg {
-		result, err := runner.Run(context.Background(), runner.Params{
-			TmpDir:     tmpDir,
-			Script:     g.Script,
-			Components: components,
-			Mode:       modeFlag,
-			Env:        env,
-			LogDir:     "logs",
-			Sudo:       sudo,
-			OnLine: func(line string) {
-				if prog != nil {
-					prog.Send(scriptOutputMsg{
-						module: g.Script,
-						line:   line,
-					})
-				}
-			},
-		})
-		if err != nil {
-			return scriptDoneMsg{result: runner.Result{
-				Module:   g.Script,
-				ExitCode: -1,
-				Output:   err.Error(),
-			}}
-		}
-		return scriptDoneMsg{result: result}
+	return func() tea.Msg { return scriptDoneMsg{result: j.run(g, params)} }
+}
+
+// truncate shortens a line to max characters.
+func truncate(line string, max int) string {
+	r := []rune(line)
+	if len(r) <= max {
+		return line
 	}
+	return string(r[:max-3]) + "..."
 }

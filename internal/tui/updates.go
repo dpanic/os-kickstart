@@ -2,10 +2,14 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os/exec"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -149,11 +153,11 @@ func checkVersion(ctx context.Context, c versionChecker) updateCheckResult {
 
 	var latest string
 	if c.moduleID == "go" {
-		latest = getLatestGoVersion(ctx)
+		latest = getLatestGoVersion(ctx, goReleasesURL)
 	} else if c.repo != "" {
 		latest = getLatestGitHubVersion(ctx, c.repo)
 	}
-	if latest == "" || installed == latest {
+	if !newer(latest, installed) {
 		return updateCheckResult{moduleID: c.moduleID, status: fmt.Sprintf("[installed %s]", installed)}
 	}
 
@@ -180,9 +184,12 @@ func tryGetVersion(ctx context.Context, cmd string) string {
 	return ""
 }
 
-// getLatestGoVersion fetches the latest Go version from go.dev/dl/?mode=json.
-func getLatestGoVersion(ctx context.Context) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://go.dev/dl/?mode=json&include=all", nil)
+// goReleasesURL lists the supported stable releases, newest first, without release candidates.
+const goReleasesURL = "https://go.dev/dl/?mode=json"
+
+// getLatestGoVersion returns the newest stable version in the release list at url.
+func getLatestGoVersion(ctx context.Context, url string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return ""
 	}
@@ -193,15 +200,40 @@ func getLatestGoVersion(ctx context.Context) string {
 	}
 	defer resp.Body.Close()
 
-	// Response is JSON array, first element has "version": "go1.24.1"
-	// Just extract with regex from first few bytes
-	buf := make([]byte, 512)
-	n, _ := resp.Body.Read(buf)
-	re := regexp.MustCompile(`"version"\s*:\s*"go(\d+\.\d+\.\d+)"`)
-	if m := re.FindSubmatch(buf[:n]); len(m) > 1 {
-		return string(m[1])
+	var releases []struct {
+		Version string `json:"version"`
+		Stable  bool   `json:"stable"`
 	}
-	return ""
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
+		return ""
+	}
+	latest := ""
+	for _, r := range releases {
+		if v := strings.TrimPrefix(r.Version, "go"); r.Stable && newer(v, latest) {
+			latest = v
+		}
+	}
+	return latest
+}
+
+// newer reports whether version a, such as "1.27.5", comes after b. An empty version is the oldest.
+func newer(a, b string) bool {
+	return slices.Compare(versionParts(a), versionParts(b)) > 0
+}
+
+func versionParts(v string) []int {
+	if v == "" {
+		return nil
+	}
+	var parts []int
+	for _, s := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return nil
+		}
+		parts = append(parts, n)
+	}
+	return parts
 }
 
 func isInstalled(cmd string) bool {

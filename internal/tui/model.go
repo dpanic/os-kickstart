@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"fmt"
 	"io/fs"
 	"runtime"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	kickembed "github.com/dpanic/os-kickstart/internal/embed"
 	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/internal/sudo"
 )
 
 // Config holds parameters passed from main.go.
@@ -14,6 +16,8 @@ type Config struct {
 	Assets  fs.FS
 	Version string
 	Commit  string
+
+	modules []modules.Module // instead of the registry, for tests
 }
 
 // Model is the root Bubble Tea model.
@@ -38,41 +42,21 @@ type Model struct {
 	userName        string
 	userEmail       string
 	webhookURL      string
-	tmpDir    string
-	cleanupFn func()
+	job             *job
 }
 
 // New creates a new root Model.
 func New(cfg Config) Model {
-	mods := modules.ForOS(runtime.GOOS)
+	mods := cfg.modules
+	if mods == nil {
+		mods = modules.ForMachine(runtime.GOOS, runtime.GOARCH)
+	}
 	return Model{
 		config: cfg,
 		screen: screenMenu,
 		menu:   newMenuModel(mods),
 		mode:   newModeModel(),
-	}
-}
-
-var (
-	// globalProgram holds the tea.Program reference for sending messages
-	// from background goroutines (e.g., real-time script output).
-	globalProgram *tea.Program
-
-	// globalCleanup is called on SIGTERM or abnormal exit to remove tmpdir.
-	globalCleanup func()
-)
-
-// SetProgram injects the tea.Program reference. Must be called
-// after tea.NewProgram and before Run.
-func SetProgram(p *tea.Program) {
-	globalProgram = p
-}
-
-// RunCleanup calls the registered cleanup function (tmpdir removal).
-func RunCleanup() {
-	if globalCleanup != nil {
-		globalCleanup()
-		globalCleanup = nil
+		job:    newJob(),
 	}
 }
 
@@ -87,15 +71,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.confirm.width, m.summary.width = msg.Width, msg.Width
 		// Fall through — let active screen also handle window size
 
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
-			if m.cleanupFn != nil {
-				m.cleanupFn()
-			}
-			return m, tea.Quit
+			return m.stop()
 		}
+
+	case stopMsg:
+		return m.stop()
 	}
 
 	// Route to active screen
@@ -121,74 +106,113 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case switchScreenMsg:
 		m.screen = msg.to
-		switch msg.to {
-		case screenGitInfo:
-			showUserInfo := modules.NeedsUserInfo(m.selectedModules)
-			showWebhook := modules.NeedsWebhook(m.selectedModules)
-			if !showUserInfo && !showWebhook {
-				m.screen = screenConfirm
-				m.confirm = newConfirmModel(len(m.selectedModules), m.selectedMode)
-				return m, m.confirm.Init()
-			}
-			m.gitInfo = newGitInfoModel(showUserInfo, showWebhook)
-			return m, m.gitInfo.Init()
-		case screenConfirm:
-			m.confirm = newConfirmModel(len(m.selectedModules), m.selectedMode)
-			return m, m.confirm.Init()
-		}
 		return m, m.initScreen(msg.to)
 
 	case selectedModulesMsg:
 		m.selectedModules = msg.modules
+		m.screen = screenMode
+		return m, m.mode.Init()
 
 	case selectedModeMsg:
 		m.selectedMode = msg.mode
+		showUserInfo := modules.NeedsUserInfo(m.selectedModules)
+		showWebhook := modules.NeedsWebhook(m.selectedModules)
+		if msg.mode == modeUninstall || !showUserInfo && !showWebhook {
+			return m.askToConfirm()
+		}
+		m.gitInfo = newGitInfoModel(showUserInfo, showWebhook)
+		m.screen = screenGitInfo
+		return m, m.gitInfo.Init()
 
 	case userInfoMsg:
 		m.userName = msg.name
 		m.userEmail = msg.email
 		m.webhookURL = msg.webhook
+		return m.askToConfirm()
 
 	case confirmMsg:
-		// Extract embedded assets and start execution
-		tmpDir, cleanup, err := kickembed.Extract(m.config.Assets)
-		if err != nil {
-			// Fall back to summary with error
-			m.screen = screenSummary
-			m.summary = newSummaryModel(nil)
-			return m, nil
+		m.job.groups = modules.GroupByScript(m.selectedModules)
+		if len(m.sudoModules()) == 0 {
+			return m.start()
 		}
-		m.tmpDir = tmpDir
-		m.cleanupFn = cleanup
-		globalCleanup = cleanup
+		return m, func() tea.Msg { return sudoCheckedMsg{ready: sudo.Ready()} }
 
-		env := map[string]string{
-			"KICKSTART_USER_NAME":  m.userName,
-			"KICKSTART_USER_EMAIL": m.userEmail,
+	case sudoCheckedMsg:
+		if msg.ready {
+			return m.startWithSudo()
 		}
+		return m, tea.Exec(&sudo.Prompt{}, func(err error) tea.Msg { return sudoPromptedMsg{err: err} })
 
-		m.executor = newExecutorModel(
-			m.selectedModules,
-			tmpDir,
-			m.selectedMode.Flag(),
-			env,
-			m.webhookURL,
-		)
-		m.executor.program = globalProgram
-		m.screen = screenExecutor
-		return m, m.executor.Init()
+	case sudoPromptedMsg:
+		if msg.err != nil {
+			return m.fail(fmt.Errorf("%w. These modules need it: %s", msg.err, strings.Join(m.sudoModules(), ", ")))
+		}
+		return m.startWithSudo()
 
 	case allDoneMsg:
-		if m.cleanupFn != nil {
-			m.cleanupFn()
-			m.cleanupFn = nil
+		m.job.close()
+		if m.executor.stopping {
+			return m, tea.Quit
 		}
-		m.summary = newSummaryModel(m.executor.results)
+		m.summary = summaryModel{results: m.executor.results, logDir: m.job.logDir, width: m.width}
 		m.screen = screenSummary
 		return m, m.summary.Init()
 	}
 
 	return m, cmd
+}
+
+func (m Model) askToConfirm() (tea.Model, tea.Cmd) {
+	m.confirm = newConfirmModel(m.selectedModules, m.selectedMode, m.width)
+	m.screen = screenConfirm
+	return m, m.confirm.Init()
+}
+
+// sudoModules returns the names of the picked modules that lead to a call of sudo.
+func (m Model) sudoModules() []string {
+	var names []string
+	for _, mod := range m.selectedModules {
+		if mod.AsksSudo(runtime.GOOS, m.selectedMode == modeUninstall, isInstalled) {
+			names = append(names, mod.Label)
+		}
+	}
+	return names
+}
+
+func (m Model) startWithSudo() (tea.Model, tea.Cmd) {
+	go sudo.KeepAlive(m.job.ctx)
+	return m.start()
+}
+
+func (m Model) start() (tea.Model, tea.Cmd) {
+	if err := m.job.prepare(m.config.Assets); err != nil {
+		return m.fail(err)
+	}
+	env := map[string]string{
+		"KICKSTART_USER_NAME":  m.userName,
+		"KICKSTART_USER_EMAIL": m.userEmail,
+	}
+	m.executor = newExecutorModel(m.job, m.selectedMode, env, m.webhookURL)
+	m.screen = screenExecutor
+	return m, m.executor.Init()
+}
+
+// fail shows why nothing was started.
+func (m Model) fail(err error) (tea.Model, tea.Cmd) {
+	m.job.err = err
+	m.summary = summaryModel{err: err, width: m.width}
+	m.screen = screenSummary
+	return m, m.summary.Init()
+}
+
+// stop quits, after the running script has ended if there is one.
+func (m Model) stop() (tea.Model, tea.Cmd) {
+	if m.screen != screenExecutor {
+		return m, tea.Quit
+	}
+	m.executor.stopping = true
+	m.job.cancel()
+	return m, nil
 }
 
 // View renders the active screen.

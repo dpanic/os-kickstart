@@ -1,9 +1,6 @@
 package tui
 
-import (
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/runner"
-)
+import "github.com/dpanic/os-kickstart/internal/modules"
 
 // screen represents which TUI screen is active.
 type screen int
@@ -64,13 +61,22 @@ type userInfoMsg struct {
 	webhook string
 }
 
-type confirmMsg struct{ confirmed bool }
+type confirmMsg struct{}
+
+// sudoCheckedMsg tells whether sudo works without asking for a password.
+type sudoCheckedMsg struct{ ready bool }
+
+// sudoPromptedMsg carries the outcome of asking for the password.
+type sudoPromptedMsg struct{ err error }
+
+// stopMsg asks to stop the running script, if any, and to quit.
+type stopMsg struct{}
 
 type scriptOutputMsg struct {
 	module string
 	line   string
 }
 
-type scriptDoneMsg struct{ result runner.Result }
+type scriptDoneMsg struct{ result scriptResult }
 
 type allDoneMsg struct{}

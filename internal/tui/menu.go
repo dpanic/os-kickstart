@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -20,19 +21,19 @@ type menuItem struct {
 }
 
 type menuModel struct {
-	items      []menuItem
-	allMods    []modules.Module
-	cursor     int
-	selected   map[int]bool
-	width      int
-	height     int
-	offset     int
-	checksRan  bool
-	spinner    spinner.Model
-	filtering  bool
-	filter     string
-	visible    []int // indices of visible items when filtering
-	ready      bool  // true after first navigation key — blocks phantom space on startup
+	items     []menuItem
+	allMods   []modules.Module
+	cursor    int
+	selected  map[int]bool
+	width     int
+	height    int
+	offset    int
+	checksRan bool
+	spinner   spinner.Model
+	filtering bool
+	filter    string
+	visible   []int // indices of the items that match the filter
+	ready     bool  // true after first navigation key — blocks phantom space on startup
 }
 
 func newMenuModel(mods []modules.Module) menuModel {
@@ -79,22 +80,8 @@ func newMenuModel(mods []modules.Module) menuModel {
 		if items[i].separator {
 			continue
 		}
-		mod := items[i].module
-		if mod.InstalledCmd != "" && isInstalled(mod.InstalledCmd) {
+		if isApplied(items[i].module) {
 			items[i].Status = "[installed]"
-		} else if mod.InstalledCheck != "" {
-			path := os.ExpandEnv(mod.InstalledCheck)
-			if _, err := os.Stat(path); err == nil {
-				items[i].Status = "[installed]"
-			}
-		} else if mod.InstalledGrepFile != "" {
-			parts := strings.SplitN(mod.InstalledGrepFile, ":", 2)
-			if len(parts) == 2 {
-				data, err := os.ReadFile(parts[0])
-				if err == nil && strings.Contains(string(data), parts[1]) {
-					items[i].Status = "[installed]"
-				}
-			}
 		}
 	}
 
@@ -110,6 +97,22 @@ func newMenuModel(mods []modules.Module) menuModel {
 		height:   detectTermHeight(),
 		spinner:  s,
 	}
+}
+
+// isApplied reports whether the module left its trace on this machine.
+func isApplied(mod modules.Module) bool {
+	switch {
+	case mod.InstalledCmd != "":
+		return isInstalled(mod.InstalledCmd)
+	case mod.InstalledCheck != "":
+		_, err := os.Stat(os.ExpandEnv(mod.InstalledCheck))
+		return err == nil
+	case mod.InstalledGrepFile != "":
+		path, pattern, _ := strings.Cut(mod.InstalledGrepFile, ":")
+		data, err := os.ReadFile(os.ExpandEnv(path))
+		return err == nil && strings.Contains(string(data), pattern)
+	}
+	return false
 }
 
 func (m menuModel) Init() tea.Cmd {
@@ -188,17 +191,17 @@ func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
 		switch msg.String() {
 		case "up", "k":
 			m.ready = true
-			m.cursor = m.prevSelectable(m.cursor)
+			m.moveCursor(-1)
 			m.fixScroll()
 		case "down", "j":
 			m.ready = true
-			m.cursor = m.nextSelectable(m.cursor)
+			m.moveCursor(1)
 			m.fixScroll()
 		case " ":
 			if !m.ready {
 				return m, nil
 			}
-			if !m.items[m.cursor].separator {
+			if slices.Contains(m.selectable(), m.cursor) {
 				if m.selected[m.cursor] {
 					delete(m.selected, m.cursor)
 				} else {
@@ -209,34 +212,33 @@ func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
 			if !m.ready {
 				return m, nil
 			}
-			allSelected := len(m.selected) == m.selectableCount()
-			if allSelected {
-				m.selected = make(map[int]bool)
-			} else {
-				for i, item := range m.items {
-					if !item.separator {
-						m.selected[i] = true
-					}
+			rows := m.selectable()
+			allSelected := !slices.ContainsFunc(rows, func(i int) bool { return !m.selected[i] })
+			for _, i := range rows {
+				if allSelected {
+					delete(m.selected, i)
+				} else {
+					m.selected[i] = true
 				}
 			}
 		case "/":
 			m.ready = true
 			m.filtering = true
 			m.filter = ""
+			m.visible = nil
+			m.fixScroll()
 			return m, nil
 		case "enter":
 			selected := m.getSelected()
 			if len(selected) == 0 {
 				return m, nil
 			}
-			return m, tea.Batch(
-				func() tea.Msg { return selectedModulesMsg{modules: selected} },
-				func() tea.Msg { return switchScreenMsg{to: screenMode} },
-			)
+			return m, func() tea.Msg { return selectedModulesMsg{modules: selected} }
 		case "q", "esc":
 			if m.filter != "" {
 				m.filter = ""
 				m.visible = nil
+				m.fixScroll()
 				return m, nil
 			}
 			return m, tea.Quit
@@ -261,6 +263,7 @@ func detectTermHeight() int {
 func (m *menuModel) applyFilter() {
 	if m.filter == "" {
 		m.visible = nil
+		m.fixScroll()
 		return
 	}
 	lower := strings.ToLower(m.filter)
@@ -277,16 +280,35 @@ func (m *menuModel) applyFilter() {
 	// Move cursor to first visible item
 	if len(m.visible) > 0 {
 		m.cursor = m.visible[0]
-		m.offset = 0
 	}
+	m.fixScroll()
+}
+
+// rows returns the indices of the items on the list, which the filter shortens.
+func (m menuModel) rows() []int {
+	if m.filter != "" {
+		return m.visible
+	}
+	rows := make([]int, len(m.items))
+	for i := range rows {
+		rows[i] = i
+	}
+	return rows
+}
+
+// selectable returns the rows that hold a module.
+func (m menuModel) selectable() []int {
+	return slices.DeleteFunc(slices.Clone(m.rows()), func(i int) bool { return m.items[i].separator })
 }
 
 func (m *menuModel) fixScroll() {
 	// Scroll by 1 to keep cursor visible
-	for m.cursor < m.offset {
+	rows := m.rows()
+	row := max(slices.Index(rows, m.cursor), 0)
+	for row < m.offset {
 		m.offset--
 	}
-	for m.cursor >= m.offset+m.height {
+	for row >= m.offset+m.height {
 		m.offset++
 	}
 
@@ -294,13 +316,7 @@ func (m *menuModel) fixScroll() {
 	if m.offset < 0 {
 		m.offset = 0
 	}
-	max := len(m.items) - m.height
-	if max < 0 {
-		max = 0
-	}
-	if m.offset > max {
-		m.offset = max
-	}
+	m.offset = min(m.offset, max(len(rows)-m.height, 0))
 }
 
 func (m menuModel) selectableCount() int {
@@ -375,14 +391,11 @@ func (m menuModel) View() string {
 	b.WriteString("\n")
 	// ── List ────────────────────────────────────────────────────
 	var lines []string
-	if m.filter != "" && m.visible != nil {
-		for _, idx := range m.visible {
-			lines = append(lines, m.renderItem(idx, m.items[idx]))
-		}
-	} else {
-		for i, item := range m.items {
-			lines = append(lines, m.renderItem(i, item))
-		}
+	for _, i := range m.rows() {
+		lines = append(lines, m.renderItem(i, m.items[i]))
+	}
+	if len(lines) == 0 {
+		lines = append(lines, MutedStyle.Render(fmt.Sprintf("  No module matches %q", m.filter)))
 	}
 
 	// Apply scroll window — always render exactly m.height lines to prevent flicker
@@ -517,40 +530,14 @@ func (m menuModel) renderItem(i int, item menuItem) string {
 	return line
 }
 
-func (m menuModel) prevSelectable(from int) int {
-	i := from - 1
-	for i >= 0 {
-		if !m.items[i].separator {
-			return i
-		}
-		i--
+// moveCursor goes to the next or the previous module on the list, around its ends.
+func (m *menuModel) moveCursor(step int) {
+	rows := m.selectable()
+	if len(rows) == 0 {
+		return
 	}
-	i = len(m.items) - 1
-	for i > from {
-		if !m.items[i].separator {
-			return i
-		}
-		i--
-	}
-	return from
-}
-
-func (m menuModel) nextSelectable(from int) int {
-	i := from + 1
-	for i < len(m.items) {
-		if !m.items[i].separator {
-			return i
-		}
-		i++
-	}
-	i = 0
-	for i < from {
-		if !m.items[i].separator {
-			return i
-		}
-		i++
-	}
-	return from
+	at := slices.Index(rows, m.cursor)
+	m.cursor = rows[(at+step+len(rows))%len(rows)]
 }
 
 func (m menuModel) getSelected() []modules.Module {
