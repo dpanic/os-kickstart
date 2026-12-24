@@ -81,7 +81,13 @@ The same items work as commands, with the names from the tables:
 ./kickstart uninstall shell-fzf terminal-ncdu
 ```
 
-To set up the next machine the same way, write the names into a file:
+To set up the next machine the same way, let the program write down what this one has:
+
+```bash
+./kickstart export > laptop.txt
+```
+
+The file has one name on a line, so you can also write or change it by hand:
 
 ```
 # laptop.txt

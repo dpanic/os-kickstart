@@ -134,6 +134,8 @@ func TestExitCodes(t *testing.T) {
 		{"-force", []string{"run", "good", "--force"}},
 		{"-yes", []string{"list", "--yes"}},
 		{"list takes no items", []string{"list", "good"}},
+		{"export takes no items", []string{"export", "good"}},
+		{"-yes", []string{"export", "--yes"}},
 		{"no such file", []string{"run", "--yes", "--profile", "/nowhere"}},
 	} {
 		contains(t, m.kickstart(2, tt.args...), tt.want, "See: kickstart help")
@@ -399,5 +401,46 @@ func TestStatus(t *testing.T) {
 	}
 	if len(items) != 2 || !items[0].Installed || len(items[0].Changes) != 1 || items[0].Last == nil || items[0].Last.Action != "install" || items[1].Installed || items[1].Last != nil {
 		t.Errorf("status: %s", out)
+	}
+}
+
+func TestExport(t *testing.T) {
+	absent := modules.Installed{File: "/no/such/file"}
+	record := `mkdir -p "$KICKSTART_STATE_DIR/items"; printf 'file\t/etc/x\n' >"$KICKSTART_STATE_DIR/items/$KICKSTART_ID"; echo "$KICKSTART_USER_NAME" >$M/git`
+	m := newMachine(t, map[string]string{"git": record, "alarm": record},
+		modules.Module{ID: "found", Installed: modules.Installed{File: "/"}},
+		modules.Module{ID: "absent", Installed: absent},
+		modules.Module{ID: "traceless"},
+		modules.Module{ID: "mac-only", OS: "darwin", Installed: modules.Installed{File: "/"}},
+		modules.Module{ID: "git", Installed: absent, Inputs: []string{modules.InputGitIdentity}},
+		modules.Module{ID: "alarm", Installed: absent, Root: true, Inputs: []string{modules.InputWebhook}})
+	config := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[user]\n\tname = \""+name+"\"\n\temail = ada@example.com\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config("Ada")
+	if out := m.kickstart(0, "export"); strings.Contains(out, "git") || strings.Contains(out, "absent") || strings.Contains(out, "KICKSTART_WEBHOOK") {
+		t.Errorf("items that are not here:\n%s", out)
+	}
+
+	t.Setenv("KICKSTART_WEBHOOK", secret)
+	m.kickstart(0, "run", "--yes", "git", "alarm")
+	out := m.kickstart(0, "export")
+	contains(t, out, "# Not known, add it yourself if you want it: traceless\n", "set KICKSTART_WEBHOOK for: alarm\n",
+		"\n\nfound\ngit\nalarm\n\ngit.name = Ada\ngit.email = ada@example.com\n")
+
+	// The next machine takes it as it is.
+	next := newMachine(t, map[string]string{"git": record}, m.cfg.Modules...)
+	t.Setenv("KICKSTART_WEBHOOK", secret)
+	contains(t, next.kickstart(0, "run", "--yes", "--profile", next.file("profile", out)), "[3/3] Module alarm")
+	if got := next.mark("git"); got != "Ada" {
+		t.Errorf("git got the name %q", got)
+	}
+
+	config("Ada #1")
+	if out := m.kickstart(0, "export"); strings.Contains(out, "git.name") {
+		t.Errorf("a profile cannot hold this name:\n%s", out)
 	}
 }
