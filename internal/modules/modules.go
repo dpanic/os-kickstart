@@ -34,10 +34,6 @@ type Module struct {
 	Inputs          []string  `json:"inputs,omitempty"`          // InputGitIdentity, InputWebhook
 	Installed       Installed `json:"installed,omitzero"`        // the trace of the item on a machine
 	Update          *Update   `json:"update,omitempty"`          // how to find its version and the newest one
-
-	// RecordID is the id of the first item with the same script and component. Such items run once
-	// and have one record. Load sets it.
-	RecordID string `json:"-"`
 }
 
 // What a script can ask the user for.
@@ -95,7 +91,6 @@ func Load(assets fs.FS) ([]Module, error) {
 
 	slices.SortStableFunc(all, func(a, b Module) int { return cmp.Compare(a.Order, b.Order) })
 	ids := map[string]bool{}
-	first := map[[2]string]string{}
 	for i, m := range all {
 		if ids[m.ID] {
 			return nil, fmt.Errorf("two items have the id %q", m.ID)
@@ -104,11 +99,6 @@ func Load(assets fs.FS) ([]Module, error) {
 		if i > 0 && all[i-1].Order == m.Order {
 			return nil, fmt.Errorf("%s and %s have the same order %d", all[i-1].ID, m.ID, m.Order)
 		}
-		part := [2]string{m.Script, m.Component}
-		if first[part] == "" {
-			first[part] = m.ID
-		}
-		all[i].RecordID = first[part]
 	}
 	return all, nil
 }

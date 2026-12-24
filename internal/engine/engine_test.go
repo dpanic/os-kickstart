@@ -99,30 +99,33 @@ func TestDo_AFailureDoesNotSkipTheRest(t *testing.T) {
 	}
 }
 
-func TestDo_ASharedComponentRunsOnceForAllItsItems(t *testing.T) {
+func TestDo_EveryItemHasItsOwnRun(t *testing.T) {
 	m := newMachine(t)
 	part := func(id string) modules.Module {
 		return modules.Module{ID: id, Script: "one/run.sh", Component: "plugins"}
 	}
-	r := m.plan(map[string]string{"one": `echo "$KICKSTART_ID $*" >>$M/calls`}, Install, Inputs{}, part("a"), modules.Module{ID: "x"}, part("b"))
+	r := m.plan(map[string]string{"one": `echo "$KICKSTART_ID $*" >>$M/calls; [ "$KICKSTART_ID" != a ]`, "x": `echo x >>$M/calls`},
+		Uninstall, Inputs{}, part("a"), modules.Module{ID: "x"}, part("b"))
 	report := m.do(r)
-	if got := m.mark("calls"); got != "a plugins" {
-		t.Errorf("calls of the script: %q", got)
+	if got := m.mark("calls"); got != "a plugins --uninstall\nx\nb plugins --uninstall" {
+		t.Errorf("calls of the scripts: %q", got)
 	}
-	if len(r.Results()) != 2 || !strings.Contains(report, "OK  Module a (a)\nOK  Module b (b)\n") {
-		t.Errorf("%d results:\n%s", len(r.Results()), report)
+	if got := statuses(r); got != "failed (exit 1), OK, OK" {
+		t.Errorf("results: %s", got)
+	}
+	for _, want := range []string{"failed (exit 1)  Module a (a)\n", "OK  Module b (b)\n"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
 	}
 	last, err := m.state.Last()
-	if err != nil || len(last) != 3 {
-		t.Errorf("history: %v, %v", last, err)
+	if err != nil || last["a"].Exit != 1 || last["b"].Exit != 0 {
+		t.Errorf("history: %+v, %v", last, err)
 	}
-
-	// Picked alone, the second item still has the record of the first.
-	alone := New(r.cfg)
-	alone.Plan(r.Steps()[0].Items[1:], Uninstall, Inputs{})
-	m.do(alone)
-	if got := m.mark("calls"); got != "a plugins\na plugins --uninstall" {
-		t.Errorf("calls of the script: %q", got)
+	for _, id := range []string{"a", "b"} {
+		if log := last[id].Log; !strings.HasSuffix(log, "-"+id+".log") {
+			t.Errorf("log of %s: %q", id, log)
+		}
 	}
 }
 
@@ -256,7 +259,7 @@ func TestExitCode(t *testing.T) {
 	ok, refused, failed, stopped := Result{}, Result{Exit: ExitRefused}, Result{Exit: 1}, Result{Exit: -1, Stopped: true}
 	notStarted := Result{Exit: -1, Err: errors.New("x")}
 	for name, tc := range map[string]struct {
-		steps   int
+		items   int
 		results []Result
 		err     error
 		want    int
@@ -272,7 +275,7 @@ func TestExitCode(t *testing.T) {
 		"nothing was started":   {2, nil, errors.New("x"), ExitFailed},
 	} {
 		r := New(Config{})
-		r.steps, r.results, r.err = make([]Step, tc.steps), tc.results, tc.err
+		r.items, r.results, r.err = make([]modules.Module, tc.items), tc.results, tc.err
 		if got := r.ExitCode(); got != tc.want {
 			t.Errorf("%s: %d, want %d", name, got, tc.want)
 		}

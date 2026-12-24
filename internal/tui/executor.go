@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/dpanic/os-kickstart/internal/engine"
+	"github.com/dpanic/os-kickstart/internal/modules"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 
 // executorModel shows a run while the engine works.
 type executorModel struct {
-	steps    []engine.Step
+	items    []modules.Module
 	results  []engine.Result
 	output   []string // last N lines of the current script
 	spinner  spinner.Model
@@ -27,12 +28,12 @@ type executorModel struct {
 	stopping bool // no further script starts
 }
 
-func newExecutorModel(steps []engine.Step, height int) executorModel {
+func newExecutorModel(items []modules.Module, height int) executorModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(ColorAccent)
 
-	return executorModel{steps: steps, spinner: s, progress: progress.New(progress.WithDefaultGradient()), height: height}
+	return executorModel{items: items, spinner: s, progress: progress.New(progress.WithDefaultGradient()), height: height}
 }
 
 func (m executorModel) Init() tea.Cmd { return m.spinner.Tick }
@@ -85,7 +86,7 @@ func (m executorModel) View() string {
 	b.WriteString(titleStyle.Render(title) + "\n\n")
 
 	current := len(m.results)
-	first, end := window(len(m.steps), current, m.height-maxOutputLines-5)
+	first, end := window(len(m.items), current, m.height-maxOutputLines-5)
 	for i := first; i < end; i++ {
 		var icon string
 		var labelStyle lipgloss.Style
@@ -101,7 +102,7 @@ func (m executorModel) View() string {
 			icon = MutedStyle.Render("  \u25CB ")
 			labelStyle = MutedStyle
 		}
-		b.WriteString(icon + labelStyle.Render(m.steps[i].Label()) + "\n")
+		b.WriteString(icon + labelStyle.Render(m.items[i].Label) + "\n")
 
 		// Show live output for current script
 		if i == current {
@@ -112,7 +113,7 @@ func (m executorModel) View() string {
 	}
 
 	// Progress bar
-	total := len(m.steps)
+	total := len(m.items)
 	pct := 0.0
 	if total > 0 {
 		pct = float64(current) / float64(total)

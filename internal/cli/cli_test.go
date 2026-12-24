@@ -194,7 +194,7 @@ func TestDryRun(t *testing.T) {
 	}
 	out := m.kickstart(0, "run", "--dry-run", "second", "plain", "alarm")
 	contains(t, out, "Nothing is changed.",
-		"modules/shell/run.sh plugins\n", "also does first\n", "sudo     yes, for some of its commands\n",
+		"modules/shell/run.sh plugins\n", "sudo     yes, for some of its commands\n",
 		"modules/plain/run.sh\n", "sudo     no\n    record   none\n",
 		"the whole script runs as root\n", "needs    the address of a Slack webhook", "2 changes\n", "file /etc/alarm\n", "unit alarm.timer\n")
 	contains(t, m.kickstart(0, "update", "--dry-run", "second"), "modules/shell/run.sh plugins --update\n")

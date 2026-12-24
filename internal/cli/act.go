@@ -103,15 +103,6 @@ func (c Config) explain(items []modules.Module, mode engine.Mode) {
 		line := func(what, text string) { fmt.Fprintf(c.Out, "    %-8s %s\n", what, text) }
 
 		line("script", strings.Join(append([]string{"modules/" + m.Script}, engine.Args(m, mode)...), " "))
-		var others []string
-		for _, o := range c.Modules {
-			if o.RecordID == m.RecordID && !slices.ContainsFunc(items, func(i modules.Module) bool { return i.ID == o.ID }) {
-				others = append(others, o.ID)
-			}
-		}
-		if len(others) > 0 {
-			line("shared", "the same component also does "+strings.Join(others, ", "))
-		}
 		switch {
 		case m.Root:
 			line("sudo", "yes, the whole script runs as root")
@@ -284,11 +275,10 @@ func (c Config) execute(ctx context.Context, items []modules.Module, mode engine
 		styles := lipgloss.NewRenderer(c.Out)
 		head := styles.NewStyle().Bold(true)
 		good, bad := styles.NewStyle().Foreground(lipgloss.Color("78")), styles.NewStyle().Foreground(lipgloss.Color("196"))
-		steps := r.Steps()
 		r.Do(func(e engine.Event) {
 			switch {
 			case e.Begins:
-				fmt.Fprintln(c.Out, head.Render(fmt.Sprintf("[%d/%d] %s", e.Step+1, len(steps), steps[e.Step].Label())))
+				fmt.Fprintln(c.Out, head.Render(fmt.Sprintf("[%d/%d] %s", e.Step+1, len(items), items[e.Step].Label)))
 			case e.Result == nil:
 				fmt.Fprintln(c.Out, e.Line)
 			case e.Result.OK():

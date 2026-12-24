@@ -33,8 +33,8 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | fzf | `shell-fzf` | Fuzzy search for files and for the command history |
 | starship prompt | `shell-starship` | A fast prompt |
 | direnv | `shell-direnv` | Loads the environment variables of a folder when you enter it |
-| zsh-autosuggestions | `shell-autosuggestions` | Suggests commands from your history; comes together with zsh-syntax-highlighting |
-| zsh-syntax-highlighting | `shell-syntax-hl` | Colors a command while you type it; comes together with zsh-autosuggestions |
+| zsh-autosuggestions | `shell-autosuggestions` | Suggests commands from your history while you type; needs zsh |
+| zsh-syntax-highlighting | `shell-syntax-hl` | Colors a command while you type it, so a mistake shows before you run it; needs zsh |
 | nvm | `shell-nvm` | A Node.js version manager; take this one or fnm |
 | fnm | `shell-fnm` | A Node.js version manager; take this one or nvm |
 | git config | `shell-git` | LFS, GitHub over SSH when your key works, a configuration template |

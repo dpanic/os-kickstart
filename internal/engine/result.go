@@ -18,9 +18,9 @@ const (
 	ExitStopped = 130
 )
 
-// Result is the outcome of a step.
+// Result is the outcome of an item.
 type Result struct {
-	Items    []modules.Module
+	Item     modules.Module
 	Exit     int    // of the script; -1 when it was stopped or did not start
 	Err      error  // why the script did not start
 	Stopped  bool   // the user stopped it
@@ -35,9 +35,6 @@ func (r Result) OK() bool { return r.Err == nil && !r.Stopped && r.Exit == 0 }
 
 // Refused reports whether the script declined and changed nothing.
 func (r Result) Refused() bool { return r.Err == nil && !r.Stopped && r.Exit == ExitRefused }
-
-// Label returns the names of the items.
-func (r Result) Label() string { return Step{Items: r.Items}.Label() }
 
 // Status says in a few words how it went.
 func (r Result) Status() string {
@@ -73,7 +70,7 @@ func (r *Run) ExitCode() int {
 	}
 	some := func(is func(Result) bool) bool { return slices.ContainsFunc(r.results, is) }
 	switch {
-	case len(r.results) < len(r.steps) || some(func(res Result) bool { return res.Stopped }):
+	case len(r.results) < len(r.items) || some(func(res Result) bool { return res.Stopped }):
 		return ExitStopped
 	case some(func(res Result) bool { return !res.OK() && !res.Refused() }):
 		return ExitFailed
@@ -89,10 +86,10 @@ func (r *Run) Report(w io.Writer) {
 		fmt.Fprintf(w, "Nothing was started: %v\n", r.err)
 		return
 	}
-	if len(r.steps) == 0 {
+	if len(r.items) == 0 {
 		return
 	}
-	for i, s := range r.steps {
+	for i, m := range r.items {
 		var res Result
 		status, reason := "not started", ""
 		if i < len(r.results) {
@@ -102,9 +99,7 @@ func (r *Run) Report(w io.Writer) {
 		if res.Reason != "" {
 			reason = ": " + res.Reason
 		}
-		for _, m := range s.Items {
-			fmt.Fprintf(w, "%s  %s (%s)%s\n", status, m.Label, m.ID, reason)
-		}
+		fmt.Fprintf(w, "%s  %s (%s)%s\n", status, m.Label, m.ID, reason)
 		if res.Log != "" && !res.OK() {
 			fmt.Fprintf(w, "    log: %s\n", res.Log)
 		}

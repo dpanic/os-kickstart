@@ -50,7 +50,7 @@ func (m summaryModel) View() string {
 			refused++
 		}
 		duration := MutedStyle.Render(fmt.Sprintf("(%s)", r.Duration.Round(100*time.Millisecond)))
-		fmt.Fprintf(to, "%s %s  %s  %s\n", resultIcon(r), r.Label(), m.wrap(style, r.Status()), duration)
+		fmt.Fprintf(to, "%s %s  %s  %s\n", resultIcon(r), r.Item.Label, m.wrap(style, r.Status()), duration)
 		if r.Reason != "" {
 			to.WriteString(m.wrap(MutedStyle, "    "+r.Reason) + "\n")
 		}

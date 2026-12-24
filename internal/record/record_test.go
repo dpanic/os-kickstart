@@ -42,9 +42,9 @@ func TestChanges(t *testing.T) {
 		m    modules.Module
 		want []string
 	}{
-		{modules.Module{RecordID: "a"}, []string{"package apt ncdu", "line /etc/x red  [31m"}},
-		{modules.Module{RecordID: "b", Root: true}, []string{"unit x.timer"}},
-		{modules.Module{RecordID: "b"}, nil},
+		{modules.Module{ID: "a"}, []string{"package apt ncdu", "line /etc/x red  [31m"}},
+		{modules.Module{ID: "b", Root: true}, []string{"unit x.timer"}},
+		{modules.Module{ID: "b"}, nil},
 	} {
 		if got, err := s.Changes(tc.m); err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%+v: %q, %v", tc.m, got, err)
@@ -53,7 +53,7 @@ func TestChanges(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(s.User, "items", "c"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Changes(modules.Module{RecordID: "c"}); err == nil {
+	if _, err := s.Changes(modules.Module{ID: "c"}); err == nil {
 		t.Error("a record that cannot be read looks like no record")
 	}
 }
@@ -64,8 +64,10 @@ func TestHistory(t *testing.T) {
 	if last, err := s.Last(); err != nil || len(last) != 0 {
 		t.Errorf("no history yet: %v, %v", last, err)
 	}
-	if err := s.Append(Entry{ID: "a", Action: "install"}, Entry{ID: "b", Exit: 1}); err != nil {
-		t.Fatal(err)
+	for _, e := range []Entry{{ID: "a", Action: "install"}, {ID: "b", Exit: 1}} {
+		if err := s.Append(e); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f, err := os.OpenFile(s.historyFile(), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {

@@ -49,7 +49,7 @@ func (s State) Dir(m modules.Module) string {
 // Changes returns what the script noted for the item, one line for each change, ready to print.
 // It is empty when nothing was noted.
 func (s State) Changes(m modules.Module) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(s.Dir(m), "items", m.RecordID))
+	data, err := os.ReadFile(filepath.Join(s.Dir(m), "items", m.ID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -84,14 +84,11 @@ type Entry struct {
 
 func (s State) historyFile() string { return filepath.Join(s.User, "history.jsonl") }
 
-// Append adds the entries to the history.
-func (s State) Append(entries ...Entry) error {
-	var lines bytes.Buffer
-	enc := json.NewEncoder(&lines)
-	for _, e := range entries {
-		if err := enc.Encode(e); err != nil {
-			return err
-		}
+// Append adds the entry to the history.
+func (s State) Append(e Entry) error {
+	line, err := json.Marshal(e)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(s.User, 0o700); err != nil {
 		return err
@@ -100,7 +97,7 @@ func (s State) Append(entries ...Entry) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(lines.Bytes())
+	_, err = f.Write(append(line, '\n'))
 	return errors.Join(err, f.Close())
 }
 

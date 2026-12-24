@@ -1,4 +1,4 @@
-// Package engine runs items: one component is one run of a script with one result. It has no UI;
+// Package engine runs items: one item is one run of a script with one result. It has no UI;
 // the menu and the command line both use it.
 package engine
 
@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/dpanic/os-kickstart/internal/detect"
@@ -53,46 +52,20 @@ type Config struct {
 	State   record.State
 }
 
-// Step is one run of a script. Items that share a component share the step.
-type Step struct {
-	Items []modules.Module
-}
-
-// Label returns the names of the items.
-func (s Step) Label() string { return strings.Join(labels(s.Items), ", ") }
-
-func labels(items []modules.Module) []string {
-	names := make([]string, len(items))
-	for i, m := range items {
-		names[i] = m.Label
+// AskSudo returns the names of the items that lead to a call of sudo.
+func AskSudo(items []modules.Module, mode Mode) []string {
+	var names []string
+	for _, m := range items {
+		if m.AsksSudo(runtime.GOOS, mode == Uninstall, detect.Found) {
+			names = append(names, m.Label)
+		}
 	}
 	return names
 }
 
-// Steps returns the runs that the items need, in the order of the items.
-func Steps(items []modules.Module) []Step {
-	var steps []Step
-	for _, m := range items {
-		at := slices.IndexFunc(steps, func(s Step) bool { return s.Items[0].RecordID == m.RecordID })
-		if at < 0 {
-			steps = append(steps, Step{Items: []modules.Module{m}})
-		} else {
-			steps[at].Items = append(steps[at].Items, m)
-		}
-	}
-	return steps
-}
-
-// AskSudo returns the names of the items that lead to a call of sudo.
-func AskSudo(items []modules.Module, mode Mode) []string {
-	return labels(slices.DeleteFunc(slices.Clone(items), func(m modules.Module) bool {
-		return !m.AsksSudo(runtime.GOOS, mode == Uninstall, detect.Found)
-	}))
-}
-
 // Event is a piece of news from Do.
 type Event struct {
-	Step   int
+	Step   int     // the place of the item in the plan
 	Line   string  // a line of output, unless one of the next two is set
 	Begins bool    // the step starts now
 	Result *Result // the step has ended
@@ -104,9 +77,9 @@ type Run struct {
 	cfg    Config
 	ctx    context.Context
 	cancel context.CancelFunc
-	busy   chan struct{} // holds a token while Do works; guards what is below steps
+	busy   chan struct{} // holds a token while Do works; guards what is below items
 
-	steps  []Step
+	items  []modules.Module
 	mode   Mode
 	inputs Inputs
 
@@ -126,16 +99,16 @@ func New(cfg Config) *Run {
 
 // Plan sets what Do will do.
 func (r *Run) Plan(items []modules.Module, mode Mode, in Inputs) {
-	r.steps, r.mode, r.inputs = Steps(items), mode, in
+	r.items, r.mode, r.inputs = items, mode, in
 }
 
-// Steps returns the plan.
-func (r *Run) Steps() []Step { return r.steps }
+// Items returns the plan.
+func (r *Run) Items() []modules.Module { return r.items }
 
 // Fail notes why nothing can be started.
 func (r *Run) Fail(err error) { r.err = err }
 
-// Do runs the steps one after the other; a failed one does not stop the next. It returns when all
+// Do runs the items one after the other; a failed one does not stop the next. It returns when all
 // of them have ended, or after Stop. It calls on for one event at a time.
 func (r *Run) Do(on func(Event)) {
 	r.busy <- struct{}{}
@@ -149,24 +122,23 @@ func (r *Run) Do(on func(Event)) {
 	if r.tmpDir, r.cleanup, r.err = kickembed.Extract(r.cfg.Assets); r.err != nil {
 		return
 	}
-	if slices.ContainsFunc(r.steps, func(s Step) bool { return len(AskSudo(s.Items, r.mode)) > 0 }) {
+	if len(AskSudo(r.items, r.mode)) > 0 {
 		go sudo.KeepAlive(r.ctx)
 	}
-	for i, s := range r.steps {
+	for i, m := range r.items {
 		if r.ctx.Err() != nil {
 			return
 		}
 		on(Event{Step: i, Begins: true})
-		res := r.step(s, func(line string) { on(Event{Step: i, Line: line}) })
+		res := r.step(m, func(line string) { on(Event{Step: i, Line: line}) })
 		r.kept = r.kept || res.Alive
 		r.results = append(r.results, res)
 		on(Event{Step: i, Result: &res})
 	}
 }
 
-// step runs the script of one component. It returns when the script has ended or could not be stopped.
-func (r *Run) step(s Step, onLine func(string)) Result {
-	m := s.Items[0]
+// step runs the script of one item. It returns when the script has ended or could not be stopped.
+func (r *Run) step(m modules.Module, onLine func(string)) Result {
 	started := time.Now()
 	var reason string
 	res, err := runner.Run(r.ctx, runner.Params{
@@ -175,7 +147,7 @@ func (r *Run) step(s Step, onLine func(string)) Result {
 		Args:    Args(m, r.mode),
 		Env:     r.env(m),
 		LogDir:  r.LogDir(),
-		LogName: m.RecordID,
+		LogName: m.ID,
 		Sudo:    m.Root,
 		OnLine: func(line string) {
 			if text, ok := reasonIn(line); ok {
@@ -187,18 +159,15 @@ func (r *Run) step(s Step, onLine func(string)) Result {
 	if err != nil {
 		res.ExitCode = -1
 	}
-	out := Result{Items: s.Items, Exit: res.ExitCode, Err: err, Stopped: res.Interrupted, Alive: res.Alive, Log: res.LogFile, Duration: res.Duration}
+	out := Result{Item: m, Exit: res.ExitCode, Err: err, Stopped: res.Interrupted, Alive: res.Alive, Log: res.LogFile, Duration: res.Duration}
 	if !out.OK() {
 		out.Reason = reason
 	}
 
-	var entries []record.Entry
-	for _, item := range s.Items {
-		entries = append(entries, record.Entry{
-			Time: started.UTC().Truncate(time.Second), Version: r.cfg.Version, ID: item.ID, Action: r.mode.String(), Exit: res.ExitCode, Log: res.LogFile,
-		})
+	entry := record.Entry{
+		Time: started.UTC().Truncate(time.Second), Version: r.cfg.Version, ID: m.ID, Action: r.mode.String(), Exit: res.ExitCode, Log: res.LogFile,
 	}
-	if err := r.cfg.State.Append(entries...); err != nil {
+	if err := r.cfg.State.Append(entry); err != nil {
 		r.historyErr = err
 	}
 	return out
@@ -208,7 +177,7 @@ func (r *Run) step(s Step, onLine func(string)) Result {
 // through from the user's own environment.
 func (r *Run) env(m modules.Module) map[string]string {
 	env := map[string]string{
-		"KICKSTART_ID":         m.RecordID,
+		"KICKSTART_ID":         m.ID,
 		"KICKSTART_STATE_DIR":  r.cfg.State.Dir(m),
 		"KICKSTART_USER_NAME":  "",
 		"KICKSTART_USER_EMAIL": "",
@@ -241,7 +210,7 @@ func (r *Run) Close() {
 	}
 }
 
-// Results returns the outcome of every step that was started.
+// Results returns the outcome of every item that was started.
 func (r *Run) Results() []Result { return r.results }
 
 // Err returns why nothing was started.

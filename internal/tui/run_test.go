@@ -249,7 +249,7 @@ func TestRun_StopsTheScriptFirst(t *testing.T) {
 	}
 }
 
-func TestRun_OneResultForEveryComponent(t *testing.T) {
+func TestRun_OneResultForEveryItem(t *testing.T) {
 	s := startSession(t, map[string]string{"one": `echo "$@" >>$M/args; echo "  [ERROR] no $1 today"; [ "$1" = two ]`, "two": ""}, func(m *modules.Module) {
 		m.Script, m.Component = "one/run.sh", m.ID
 	})
@@ -439,25 +439,23 @@ func TestLongLists_FitTheScreen(t *testing.T) {
 	t.Parallel()
 	const height = 24
 	items := make([]modules.Module, 31)
-	steps := make([]engine.Step, len(items))
 	results := make([]engine.Result, len(items))
 	for i := range items {
 		items[i].Label = fmt.Sprintf("Module %d.", i)
-		steps[i].Items = items[i : i+1]
-		results[i].Items = items[i : i+1]
+		results[i].Item = items[i]
 	}
 	results[0].Exit, results[0].Log = 1, "/log"
 	view := summaryModel{results: results, logDir: "/logs", height: height}.View()
 	if n := strings.Count(view, "\n") + 1; n > height || !strings.Contains(view, "Module 0.") {
 		t.Errorf("summary of %d lines:\n%s", n, view)
 	}
-	for current := range steps {
-		m := newExecutorModel(steps, height)
+	for current := range items {
+		m := newExecutorModel(items, height)
 		m.results = results[:current]
 		m.output = []string{"1", "2", "3", "4", "5"}
 		view := m.View()
 		if n := strings.Count(view, "\n") + 1; n > height || !strings.Contains(view, fmt.Sprintf("Module %d.", current)) {
-			t.Fatalf("step %d, %d lines:\n%s", current, n, view)
+			t.Fatalf("item %d, %d lines:\n%s", current, n, view)
 		}
 	}
 }

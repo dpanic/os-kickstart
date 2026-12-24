@@ -166,7 +166,7 @@ func (m Model) askToConfirm() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) start() (tea.Model, tea.Cmd) {
-	m.executor = newExecutorModel(m.job.Steps(), m.height)
+	m.executor = newExecutorModel(m.job.Items(), m.height)
 	m.screen = screenExecutor
 	return m, tea.Batch(m.executor.Init(), func() tea.Msg {
 		m.job.Do(func(e engine.Event) { m.job.send(e) })
