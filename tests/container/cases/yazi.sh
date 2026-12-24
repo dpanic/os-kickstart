@@ -3,7 +3,7 @@
 Y=yazi/install.sh
 command -v unzip && fail "unzip is here already"
 snapshot before; ok module $Y; as_dev 'yazi --version'; snapshot once; ok module $Y; lacks "[INSTALL]"; snapshot twice; same once twice
-ok module $Y --uninstall; snapshot after; same before after
+ok module $Y --uninstall; apt-get purge -y -qq unzip >/dev/null; snapshot after; same before after
 as_dev 'mkdir -p ~/.config/yazi; echo "[mgr]" >~/.config/yazi/yazi.toml'
 ok module $Y; ok module $Y --uninstall; has "moved aside to /home/dev/.config/yazi.bak-"
 grep -q mgr /home/dev/.config/yazi.bak-*/yazi.toml || fail "the user's yazi.toml is gone"

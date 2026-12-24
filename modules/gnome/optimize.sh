@@ -21,7 +21,7 @@ SETTINGS=(
     "org.gnome.desktop.peripherals.keyboard repeat-interval uint32 20"
 )
 # What was there before: "set SCHEMA KEY VALUE", "disabled EXTENSION", "enabled EXTENSION".
-STATE="$KICKSTART_STATE/gnome"
+STATE="$KICKSTART_STATE_DIR/gnome"
 
 SLICE_DROPIN="$HOME/.config/systemd/user/session.slice.d/10-kickstart-desktop.conf"
 
@@ -63,7 +63,7 @@ if [[ "$UNINSTALL" == true ]]; then
         if gnome-extensions disable "$ext" 2>/dev/null; then echo "  disabled: $ext"; fi
     done < <(cat "$STATE" 2>/dev/null)
     rm -f "$STATE"
-    rmdir "$KICKSTART_STATE" 2>/dev/null || true
+    rmdir "$KICKSTART_STATE_DIR" 2>/dev/null || true
 
     echo "[4/4] Removing the desktop's swap ban and CPU share..."
     rm -f "$SLICE_DROPIN"
@@ -93,7 +93,7 @@ echo ""
 
 # Once: a second run would record kickstart's own values as the earlier ones.
 if [[ ! -f "$STATE" ]]; then
-    mkdir -p "$KICKSTART_STATE"
+    mkdir -p "$KICKSTART_STATE_DIR"
     same=0
     record=""
     for s in "${SETTINGS[@]}"; do

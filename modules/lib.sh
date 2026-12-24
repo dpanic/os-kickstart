@@ -54,26 +54,6 @@ ensure_brew() {
     eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv 2>/dev/null)"
 }
 
-pkg_install() {
-    if [[ "$OS" == "macos" ]]; then
-        ensure_brew
-        brew install "$@"
-    else
-        sudo apt-get update -qq
-        sudo apt-get install -y "$@"
-    fi
-}
-
-cask_install() {
-    if [[ "$OS" == "macos" ]]; then
-        ensure_brew
-        brew install --cask "$@"
-    else
-        echo "cask_install is macOS-only" >&2
-        return 1
-    fi
-}
-
 is_macos() { [[ "$OS" == "macos" ]]; }
 is_linux() { [[ "$OS" == "linux" ]]; }
 
@@ -86,28 +66,120 @@ git_update_shallow() {
     git -C "$dir" reset --hard "origin/$branch"
 }
 
-# ── The user's files: kept before a change, put back on uninstall ─────────────
+# ── The record: what kickstart changed, so that uninstall takes back exactly that ─────────────
+# items/<id> holds one change per line, tab separated, written before the change is made:
+#   file PATH BACKUP|-   package apt|brew|cask NAME   unit NAME   dir PATH   setting WHAT OLD   line FILE TEXT
+# "written" holds the checksums of the files kickstart wrote, to tell a later edit by the user.
+KICKSTART_STATE_DIR="${KICKSTART_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kickstart}"
+WRITTEN="$KICKSTART_STATE_DIR/written"
 # Templates the user may want to compare with outlive the menu's temporary folder here.
 KICKSTART_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kickstart"
-# What a module changed for this user, so that uninstall can put back exactly that.
-KICKSTART_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/kickstart"
+RECORD=""
+
+# refuse REASON: nothing was changed, and the program shows the reason.
+refuse() { error "$1"; exit 3; }
+
+as_root() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
 
 # as_owner FILE COMMAND...: sudo only where this user may not write.
 as_owner() {
     local dir
     dir="$(dirname "$1")"
     shift
-    if [[ -w "$dir" ]]; then "$@"; else sudo "$@"; fi
+    if [[ -w "$dir" ]]; then "$@"; else as_root "$@"; fi
 }
+
+# open_record ID: every item calls it before its first change. The file appears with the first line.
+open_record() {
+    local id="${KICKSTART_ID:-$1}"
+    [[ "$KICKSTART_STATE_DIR" == /* ]] || refuse "KICKSTART_STATE_DIR is not an absolute path. Nothing was changed."
+    [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || refuse "KICKSTART_ID is not the name of an item. Nothing was changed."
+    RECORD="$KICKSTART_STATE_DIR/items/$id"
+    # A list of things to delete counts only when nobody else could have written it.
+    if [[ -e "$RECORD" && ! -O "$RECORD" ]]; then
+        refuse "$RECORD belongs to another user. Nothing was changed."
+    fi
+    # Set up by v1.12.0 or older: that uninstall knows its own traces, half a record would hide them.
+    if [[ "$UPDATE" == true && ! -f "$RECORD" ]]; then RECORD=""; fi
+}
+
+has_record() { [[ -n "$RECORD" && -f "$RECORD" ]]; }
+
+# close_record: after the last change. An empty record says that everything was here before.
+close_record() {
+    if [[ -n "$RECORD" ]]; then touch_state "$RECORD"; fi
+}
+
+# root's record is readable for "kickstart status", the user's is private.
+touch_state() {
+    local dirs=700 files=600
+    if [[ $EUID -eq 0 && "$KICKSTART_STATE_DIR" == /var/* ]]; then dirs=755 files=644; fi
+    if [[ ! -d "$KICKSTART_STATE_DIR/items" ]]; then
+        (umask 022; mkdir -p "$KICKSTART_STATE_DIR/items")
+        chmod "$dirs" "$KICKSTART_STATE_DIR" "$KICKSTART_STATE_DIR/items"
+    fi
+    [[ -f "$1" ]] || (umask 077; : >>"$1"; chmod "$files" "$1")
+}
+
+# recorded TYPE FIELD...: there is a line that starts with these fields.
+recorded() {
+    local want line
+    has_record || return 1
+    want="$(printf '%s\t' "$@")"
+    while IFS= read -r line; do
+        [[ "$line"$'\t' == "$want"* ]] && return 0
+    done <"$RECORD"
+    return 1
+}
+
+# record TYPE FIELD...: call it before the change. The first value of a file or a setting stays.
+record() {
+    local field
+    [[ -n "$RECORD" ]] || return 0
+    for field in "$@"; do
+        [[ "$field" != *[$'\t\n']* ]] || { error "a name with a tab or a line break cannot be recorded, stopped before touching it"; exit 1; }
+    done
+    case "$1" in
+        file | setting) if recorded "$1" "$2"; then return 0; fi ;;
+        *) if recorded "$@"; then return 0; fi ;;
+    esac
+    touch_state "$RECORD"
+    (IFS=$'\t'; printf '%s\n' "$*") >>"$RECORD"
+}
+
+# recorded_value WHAT: the setting from before kickstart.
+recorded_value() { awk -F'\t' -v w="$1" '$1 == "setting" && $2 == w { print $3 }' "$RECORD"; }
 
 file_sha256() {
     { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1" 2>/dev/null; } | cut -d' ' -f1
+}
+
+# file_id FILE: a link counts by where it points to.
+file_id() { if [[ -L "$1" ]]; then echo "link:$(readlink "$1")"; else file_sha256 "$1"; fi; }
+
+# note_written FILE [ID]: call it before writing content of kickstart's own.
+note_written() {
+    local id="${2:-}"
+    [[ -n "$RECORD" ]] || return 0
+    [[ -n "$id" ]] || id="$(file_id "$1")"
+    touch_state "$WRITTEN"
+    is_noted "$1" "$id" || printf '%s\t%s\n' "$id" "$1" >>"$WRITTEN"
+}
+
+is_noted() { [[ -f "$WRITTEN" ]] && grep -qxF -- "${2:-$(file_id "$1")}"$'\t'"$1" "$WRITTEN"; }
+
+forget_written() {
+    local rest
+    [[ -f "$WRITTEN" ]] || return 0
+    rest="$(FILE="$1" awk -F'\t' '$2 != ENVIRON["FILE"]' "$WRITTEN")"
+    if [[ -n "$rest" ]]; then printf '%s\n' "$rest" >"$WRITTEN"; else rm -f "$WRITTEN"; fi
 }
 
 # is_ours FILE REF...: FILE is exactly what kickstart wrote. REF is a shipped file or a sha256.
 is_ours() {
     local file="$1" ref sha
     shift
+    if is_noted "$file"; then return 0; fi
     [[ -f "$file" ]] || return 1
     sha="$(file_sha256 "$file")"
     for ref in "$@"; do
@@ -127,27 +199,95 @@ dated_name() {
 # move_aside PATH: for whatever may hold the user's own work; nothing is deleted.
 move_aside() {
     local to
-    [[ -e "$1" ]] || return 0
+    [[ -e "$1" || -L "$1" ]] || return 0
     to="$(dated_name "$1")"
-    as_owner "$1" mv "$1" "$to"
+    as_owner "$1" mv "$1" "$to" || return 1
     remove "$1 moved aside to $to"
 }
 
-# keep_original FILE REF...: call before overwriting FILE. The first original stays in
-# FILE.bak-kickstart; kickstart's own file never replaces it, a later edit gets a dated copy.
+# keep_original FILE REF...: the first original stays in FILE.bak-kickstart; kickstart's own file
+# never replaces it, a later edit gets a dated copy.
 keep_original() {
     local file="$1" bak="$1.bak-kickstart" to
     shift
     [[ -f "$file" ]] || return 0
     if is_ours "$file" "$@"; then return 0; fi
-    if [[ ! -f "$bak" ]] || is_ours "$bak" "$@"; then
-        as_owner "$file" cp -p "$file" "$bak"
+    if [[ ! -f "$bak" ]] && ! recorded file "$file" -; then
+        # In two steps, so that a copy cut short is never taken for the original.
+        as_owner "$file" cp -p "$file" "$bak.new"
+        as_owner "$file" mv "$bak.new" "$bak"
         echo "  backup: $bak"
     elif ! cmp -s "$file" "$bak"; then
         to="$(dated_name "$file")"
         as_owner "$file" cp -p "$file" "$to"
         echo "  backup: $to"
     fi
+}
+
+# record_file FILE REF...: records it and keeps the user's own; call it before writing FILE.
+record_file() {
+    local file="$1" bak=-
+    shift
+    make_dir "$(dirname "$file")"
+    # A copy of kickstart's own file, made by v1.11.0 on its second run, is nobody's original.
+    if [[ -f "$file.bak-kickstart" ]] && is_ours "$file.bak-kickstart" "$@"; then as_owner "$file" rm -f "$file.bak-kickstart"; fi
+    if [[ -f "$file.bak-kickstart" ]] || { [[ -f "$file" ]] && ! is_ours "$file" "$@"; }; then bak="$file.bak-kickstart"; fi
+    record file "$file" "$bak"
+    keep_original "$file" "$@"
+}
+
+# put_file SOURCE FILE MODE [REF...]: the way every file of kickstart's gets to its place.
+put_file() {
+    local src="$1" file="$2" mode="$3"
+    shift 3
+    record_file "$file" "$src" "$@"
+    note_written "$file" "$(file_sha256 "$src")"
+    # "install" is a message helper in this file, env finds the real one.
+    as_owner "$file" env install -m "$mode" "$src" "$file"
+}
+
+# put_link TARGET LINK
+put_link() {
+    record_file "$2"
+    note_written "$2" "link:$1"
+    as_owner "$2" ln -sfn "$1" "$2"
+}
+
+# make_dir DIR: records each folder that is missing on the way there.
+make_dir() {
+    [[ -d "$1" ]] && return 0
+    make_dir "$(dirname "$1")"
+    record dir "$1"
+    as_owner "$1" mkdir "$1"
+}
+
+# rewrite FILE NEW: the content only, FILE may be a link into the user's dotfiles.
+rewrite() {
+    local ours=false
+    if is_noted "$1"; then ours=true; fi
+    if [[ -w "$1" ]]; then cat "$2" >"$1"; else as_root tee "$1" <"$2" >/dev/null || return 1; fi
+    if [[ "$ours" == true ]]; then note_written "$1"; fi
+}
+
+# add_line FILE TEXT: at the end of a file that is there already; one that has the line keeps it.
+add_line() {
+    local new
+    if grep -qxF -- "$2" "$1"; then return 0; fi
+    record line "$1" "$2"
+    new="$(mktemp)"
+    { cat "$1"; [[ -z "$(tail -c1 "$1")" ]] || echo; printf '%s\n' "$2"; } >"$new"
+    rewrite "$1" "$new"
+    rm -f "$new"
+}
+
+# drop_line FILE TEXT: takes out the last such line, nothing else.
+drop_line() {
+    local new
+    grep -qxF -- "$2" "$1" 2>/dev/null || return 0
+    new="$(mktemp)"
+    TEXT="$2" awk '{ l[NR] = $0 } $0 == ENVIRON["TEXT"] { hit = NR } END { for (i = 1; i <= NR; i++) if (i != hit) print l[i] }' "$1" >"$new"
+    rewrite "$1" "$new" || return 1
+    rm -f "$new"
 }
 
 # restore_original FILE REF...: put the original back; fails when there is none.
@@ -180,6 +320,57 @@ remove_ours() {
     fi
 }
 
+# ── Uninstall by the record ───────────────────────────────────────────────────
+# undo_setting WHAT OLD: a module that records settings brings its own.
+undo_setting() { error "nothing here can set $1 back to $2"; return 1; }
+
+undo_file() {
+    local file="$1" bak="$2"
+    if [[ "$bak" != - ]]; then
+        # The copy comes before the change, so without one FILE is still the user's.
+        if [[ -f "$bak" ]]; then
+            if ! is_ours "$file" && ! cmp -s "$file" "$bak"; then move_aside "$file" || return 1; fi
+            as_owner "$file" mv "$bak" "$file" || return 1
+            remove "$file: your original is back"
+        fi
+    elif [[ -e "$file" || -L "$file" ]]; then
+        if is_ours "$file"; then
+            as_owner "$file" rm -f "$file" || return 1
+            remove "$file removed"
+        else
+            move_aside "$file" || return 1
+        fi
+    fi
+    forget_written "$file"
+}
+
+# undo_recorded: takes back every line, the last change first, and then drops the record.
+# What fails stays recorded, so that uninstall can be run again.
+undo_recorded() {
+    local type a b failed=false packages=false
+    has_record || return 0
+    while IFS=$'\t' read -r type a b <&3; do
+        case "$type" in
+            file) undo_file "$a" "$b" || failed=true ;;
+            line) drop_line "$a" "$b" || failed=true ;;
+            unit) as_root systemctl disable --now "$a" 2>/dev/null || true ;;
+            dir) as_owner "$a" rmdir "$a" 2>/dev/null || true ;;
+            setting) undo_setting "$a" "$b" || failed=true ;;
+            package)
+                # Together, or apt would refuse to take one that another one still needs.
+                [[ "$packages" == false ]] || continue
+                packages=true
+                undo_packages || failed=true ;;
+        esac
+    done 3< <(awk '{ l[NR] = $0 } END { for (i = NR; i; i--) print l[i] }' "$RECORD")
+    if [[ "$failed" == true ]]; then
+        error "not everything could be taken back; what is left is in $RECORD, so uninstall can be run again"
+        return 1
+    fi
+    rm -f "$RECORD"
+    rmdir "$KICKSTART_STATE_DIR/items" "$KICKSTART_STATE_DIR" 2>/dev/null || true
+}
+
 # keep_template SOURCE [NAME]: prints a path that is still there after the menu has closed.
 keep_template() {
     local to
@@ -195,10 +386,107 @@ drop_template() {
 }
 
 # ── Packages and downloads ────────────────────────────────────────────────────
+apt_installed() { [[ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" == "installed" ]]; }
+
+# other_record MANAGER NAME: prints the record of another item that has this package too.
+other_record() {
+    local f
+    for f in "$KICKSTART_STATE_DIR"/items/* /var/lib/kickstart/items/*; do
+        [[ "$f" != "$RECORD" && -f "$f" ]] || continue
+        if grep -qxF "package"$'\t'"$1"$'\t'"$2" "$f" 2>/dev/null; then echo "$f"; return 0; fi
+    done
+    return 1
+}
+
+# apt_get ARGS...: apt's own words stay, and the summary gets one line.
+apt_get() { as_root apt-get "$@" || { error "apt-get $* failed, see the lines above"; return 1; }; }
+
+# apt_install NAME|FILE.deb...: records what is new, dependencies too, as apt itself plans it.
+apt_install() {
+    local p
+    apt_get update -qq
+    for p in "$@"; do
+        if apt_installed "$p" && other_record apt "$p" >/dev/null; then record package apt "$p"; fi
+    done
+    while read -r p; do record package apt "$p"; done \
+        < <(apt-get -s install -y "$@" 2>/dev/null | awk '$1 == "Inst" && $3 !~ /^\[/ { print $2 }')
+    apt_get install -y "$@"
+}
+
+# brew_install brew|cask NAME...
+brew_install() {
+    local kind="$1" p flag=()
+    shift
+    ensure_brew
+    [[ "$kind" == brew ]] || flag=(--cask)
+    for p in "$@"; do
+        if ! brew list ${flag[@]+"${flag[@]}"} "$p" &>/dev/null || other_record "$kind" "$p" >/dev/null; then record package "$kind" "$p"; fi
+    done
+    brew install ${flag[@]+"${flag[@]}"} "$@" || { error "brew could not install $*"; return 1; }
+}
+
+pkg_install() { if is_macos; then brew_install brew "$@"; else apt_install "$@"; fi; }
+cask_install() { brew_install cask "$@"; }
+
+# would_go PACKAGE...: everything apt would remove with them.
+would_go() { apt-get -s remove "$@" 2>/dev/null | awk '$1 == "Remv" { print $2 }'; }
+
+# undo_packages: the recorded ones, except what another item uses or something else needs.
+undo_packages() {
+    local kind name p others mine=() go=()
+    while IFS=$'\t' read -r _ kind name <&4; do
+        if other_record "$kind" "$name" >/dev/null; then
+            echo "  $name stays, another item of kickstart uses it"
+        elif [[ "$kind" == brew ]]; then
+            brew_remove "$name" || return 1
+        elif [[ "$kind" == cask ]]; then
+            brew_remove "$name" --cask || return 1
+        elif apt_installed "$name"; then
+            mine+=("$name")
+        fi
+    done 4< <(grep '^package' "$RECORD")
+    [[ ${#mine[@]} -gt 0 ]] || return 0
+    # apt would also take whatever was put on top of them since, and that is not kickstart's.
+    not_mine() { would_go "$@" | grep -vxF -f <(printf '%s\n' "${mine[@]}") | xargs || true; }
+    if [[ -z "$(not_mine "${mine[@]}")" ]]; then
+        go=("${mine[@]}")
+    else
+        for p in "${mine[@]}"; do
+            others="$(not_mine "$p")"
+            if [[ -z "$others" ]]; then
+                go+=("$p")
+            else
+                echo "  $p stays, needed by: $others"
+                hand_over "$p"
+            fi
+        done
+    fi
+    [[ ${#go[@]} -gt 0 ]] || return 0
+    remove "removing ${go[*]}"
+    apt_get remove -y "${go[@]}"
+}
+
+# hand_over PACKAGE: it stays because of another item, so that one takes it back later.
+hand_over() {
+    local q heir
+    for q in $(would_go "$1"); do
+        heir="$(other_record apt "$q")" || continue
+        printf 'package\tapt\t%s\n' "$1" | as_owner "$heir" tee -a "$heir" >/dev/null
+        return 0
+    done
+}
+
 # ensure_cmd COMMAND...: installs the package of the same name where the command is missing.
 ensure_cmd() {
-    local c missing=()
-    for c in "$@"; do command -v "$c" &>/dev/null || missing+=("$c"); done
+    local c kind=apt missing=()
+    if is_macos; then kind=brew; fi
+    for c in "$@"; do
+        if ! command -v "$c" &>/dev/null; then
+            missing+=("$c")
+        elif other_record "$kind" "$c" >/dev/null; then
+            record package "$kind" "$c"
+        fi
+    done
     [[ ${#missing[@]} -eq 0 ]] && return 0
     install "installing ${missing[*]}"
     pkg_install "${missing[@]}"

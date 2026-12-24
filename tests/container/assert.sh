@@ -33,19 +33,28 @@ lacks() { ! grep -qF -- "$1" <<<"$OUT" || { echo "$OUT"; fail "output has: $1"; 
 
 # ok module x / ko module x: run, keep the output in $OUT, insist on success or on failure.
 ok() { OUT="$("$@" 2>&1)" || { echo "$OUT"; fail "failed: $*"; }; }
-ko() { if OUT="$("$@" 2>&1)"; then echo "$OUT"; fail "should have failed: $*"; fi; }
+ko() { RC=0; OUT="$("$@" 2>&1)" || RC=$?; [[ $RC -ne 0 ]] || { echo "$OUT"; fail "should have failed: $*"; }; }
+# code 3: how the last ko ended.
+code() { [[ "$RC" == "$1" ]] || { echo "$OUT"; fail "exit code $RC, not $1"; }; }
 
-# snapshot before: every file under /etc, /usr/local and the home, with mode, owner and checksum.
+# snapshot before: every file under /etc, /usr/local and the home, with mode, owner and checksum,
+# and the installed packages. The settings apt keeps of a removed package are apt's, not a leftover.
 snapshot() {
+    dpkg-query -W -f='${db:Status-Status} ${Package}\n' | sed -n 's/^config-files //p' | xargs -r dpkg --purge >/dev/null 2>&1
+    dpkg-query -W -f='${db:Status-Status} ${Package}\n' | sed -n 's/^installed //p' >"/tmp/$1.packages"
     find /etc /usr/local /home/dev \( -type f -o -type l \) -printf '%m %u %p %l\n' | sort -k3 >"/tmp/$1.meta"
     find /etc /usr/local /home/dev -type f -print0 | sort -z | xargs -0 sha256sum >"/tmp/$1.sum"
 }
 
-# same before after 'regexp of paths that may differ'
+# What packages create and Debian never takes back: accounts, and an empty gitconfig of git-lfs.
+# shellcheck disable=SC2034  # used by the cases
+KEPT_BY_APT='/etc/(group|gshadow|passwd|shadow|subuid|subgid)-? *$|/etc/(gitconfig|.pwd.lock) *$'
+
+# same before after 'regexp of paths and packages that may differ'
 same() {
     local kind
-    for kind in meta sum; do
+    for kind in meta sum packages; do
         diff <(grep -vE -- "${3:-^$}" "/tmp/$1.$kind") <(grep -vE -- "${3:-^$}" "/tmp/$2.$kind") \
-            || fail "files differ between $1 and $2"
+            || fail "$kind differ between $1 and $2"
     done
 }

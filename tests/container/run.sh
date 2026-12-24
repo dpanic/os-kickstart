@@ -29,7 +29,7 @@ fi
 
 run_case() {
     local name="$1"
-    if docker run --rm --name "ks-test-${version//./}-$name-$$" --memory 3g --cpus 2 --pids-limit 2000 \
+    if docker run --rm --name "ks2-scripts-${version//./}-$name-$$" --memory 3g --cpus 2 --pids-limit 2000 \
         -v "$repo:/src:ro" -v "$out/v1.11.0/modules:/old:ro" "ks-test:$version" bash "/src/tests/container/cases/$name.sh" >"$out/$name.log" 2>&1; then
         echo "ok    $version $name"
     else
