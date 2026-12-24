@@ -48,7 +48,7 @@ func AllModules() []Module {
 		{ID: "shell-syntax-hl", Script: "shell/install.sh", Components: []string{"plugins"}, Label: "zsh-syntax-highlighting", Category: "installation", Subsection: "Shell", OS: "all", SudoUnlessFound: []string{"git", "curl"}, InstalledCheck: "$HOME/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting"},
 		{ID: "shell-nvm", Script: "shell/install.sh", Components: []string{"nvm"}, Label: "nvm", Description: "Node version manager", Category: "installation", Subsection: "Shell", OS: "all", SudoUnlessFound: []string{"git", "curl"}, InstalledCheck: "$HOME/.nvm/nvm.sh"},
 		{ID: "shell-fnm", Script: "shell/install.sh", Components: []string{"fnm"}, Label: "fnm", Description: "Fast Node Manager", Category: "installation", Subsection: "Shell", OS: "all", SudoUnlessFound: []string{"curl", "unzip"}, InstalledCmd: "fnm"},
-		{ID: "shell-git", Script: "shell/install.sh", Components: []string{"git"}, Label: "git config", Description: "LFS, SSH-over-HTTPS", Category: "installation", Subsection: "Shell", OS: "all", CallsSudo: "linux", InstalledGrepFile: "$HOME/.gitconfig:" + gitTemplateLines},
+		{ID: "shell-git", Script: "shell/install.sh", Components: []string{"git"}, Label: "git config", Description: "LFS, GitHub over SSH when your key works", Category: "installation", Subsection: "Shell", OS: "all", CallsSudo: "linux", InstalledGrepFile: "$HOME/.gitconfig:" + gitTemplateLines},
 		{ID: "shell-byobu", Script: "shell/install.sh", Components: []string{"byobu"}, Label: "byobu + tmux", Category: "installation", Subsection: "Shell", OS: "linux", CallsSudo: "linux", InstalledCmd: "byobu"},
 
 		// ── Installations / Terminal ──
