@@ -62,7 +62,7 @@ go install github.com/dpanic/os-kickstart@latest
 
 | Module | Description |
 |--------|-------------|
-| GNOME Optimize | Disable animations, sounds, hot corners; flat mouse accel; faster key repeat |
+| GNOME Optimize | Disable animations, sounds, hot corners; flat mouse accel; faster key repeat; desktop never swapped and first in line for the CPU |
 | Nautilus Optimize | Restrict Tracker indexing, limit thumbnails, clear cache |
 | AppArmor Setup | Learning mode + Slack reminder after 7 days |
 | Kernel sysctl | Network, memory, conntrack tuning |
@@ -198,7 +198,7 @@ Releases are automated via GitHub Actions — push a `v*` tag to create a releas
 - Docker data (`/var/lib/docker`) is preserved on uninstall
 - CPU governor pin is a no-op on laptops unless `KICKSTART_CPU_GOVERNOR=force`
 - User RTTIME needs a reboot when linger is on (`user@UID.service` survives logout), else a new login; it bounds a runaway RT thread with `SIGXCPU`/`SIGKILL`
-- GNOME uninstall restores mouse accel `default` and keyboard delay/repeat `500`/`30`
+- GNOME uninstall restores mouse accel `default` and keyboard delay/repeat `500`/`30`, and removes the `session.slice` drop-in
 
 ---
 
