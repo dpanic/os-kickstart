@@ -16,6 +16,8 @@ import (
 	"golang.org/x/term"
 )
 
+//go:generate go run ./internal/readme
+
 //go:embed all:modules
 var assets embed.FS
 

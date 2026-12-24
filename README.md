@@ -21,45 +21,89 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 > [!IMPORTANT]
 > It changes system settings and asks for `sudo`. Every item is a plain bash script in [`modules/`](modules), so you can read what it does before you run it.
 
-## What is in the menu
+## What it can set up
+
+<!-- items: written by `go generate` from modules/*/module.json -->
 
 **Tools** (Linux and macOS, unless noted)
 
-| Item | What you get |
-|---|---|
-| zsh + oh-my-zsh | The shell with a ready configuration, plus fzf, starship, direnv, autosuggestions and syntax highlighting, each its own item |
-| Neovim + LazyVim | An editor set up like an IDE, with ripgrep, fd and lazygit |
-| Docker | Engine, Compose, BuildX and a daemon configuration |
-| Go | The latest version from go.dev |
-| nvm, fnm | Node.js version managers, take one |
-| byobu + tmux | A terminal multiplexer with mouse support *(Linux)* |
-| Yazi, ncdu | A terminal file manager, and a viewer of what fills the disk |
-| git | LFS, GitHub over SSH when your key works, a configuration template |
-| Chrome, Brave, Signal, PeaZip | From their own sources *(Linux; Signal and PeaZip only on amd64)* |
+| Item | Name for commands | What it does |
+|---|---|---|
+| zsh + oh-my-zsh | `shell-zsh` | The shell with a ready configuration |
+| fzf | `shell-fzf` | Fuzzy search for files and for the command history |
+| starship prompt | `shell-starship` | A fast prompt |
+| direnv | `shell-direnv` | Loads the environment variables of a folder when you enter it |
+| zsh-autosuggestions | `shell-autosuggestions` | Suggests commands from your history; comes together with zsh-syntax-highlighting |
+| zsh-syntax-highlighting | `shell-syntax-hl` | Colors a command while you type it; comes together with zsh-autosuggestions |
+| nvm | `shell-nvm` | A Node.js version manager; take this one or fnm |
+| fnm | `shell-fnm` | A Node.js version manager; take this one or nvm |
+| git config | `shell-git` | LFS, GitHub over SSH when your key works, a configuration template |
+| byobu + tmux | `shell-byobu` | A terminal multiplexer with mouse support *(Linux)* |
+| ncdu | `terminal-ncdu` | A viewer of what fills the disk |
+| Yazi | `yazi` | A terminal file manager |
+| Docker | `docker` | Engine, Compose, BuildX and a daemon configuration |
+| Go | `go` | The latest version from go.dev |
+| Neovim + LazyVim | `neovim` | An editor set up like an IDE, with ripgrep, fd and lazygit |
+| Google Chrome | `browser-chrome` | The browser, from Google *(Linux)* |
+| Brave | `browser-brave` | The browser, from the Brave repository *(Linux)* |
+| Signal Desktop | `app-signal` | The messenger, from the Signal repository *(Linux, only amd64)* |
+| PeaZip | `peazip` | An archive manager, from its GitHub releases *(Linux, only amd64)* |
 
-**Desktop and system** (Linux)
+**System** (Linux)
 
-| Item | What it does |
-|---|---|
-| GNOME Optimize | No animations, sounds or hot corners, flat mouse acceleration, faster key repeat, and the desktop comes first for memory and CPU |
-| Nautilus Optimize | Less file indexing, a limit for thumbnails |
-| Kernel sysctl, limits, autotune | Network, memory and open file limits, some of them sized by the RAM at every boot |
-| Kernel I/O scheduler | `none` for SSD and NVMe disks; spinning disks keep theirs |
-| Kernel CPU governor | Steady clock without boost for less input lag; [how it works](docs/cpu-governor.md) |
-| Kernel disable IPv6 | Turns IPv6 off for the whole machine |
+| Item | Name for commands | What it does |
+|---|---|---|
+| GNOME Optimize | `gnome` | No animations, sounds or hot corners, flat mouse acceleration, faster key repeat, and the desktop comes first for memory and CPU |
+| Nautilus Optimize | `nautilus` | Less file indexing, a limit for thumbnails |
+| AppArmor Setup | `apparmor` | Puts the enforcing profiles into learning mode and reminds you on Slack after 30 days |
+| AppArmor Monitor | `apparmor-monitor` | A Slack message for blocked actions and changed profiles |
+| USB Monitor | `usb-monitor` | A Slack message when an unknown USB device is plugged in |
+| Kernel ▸ sysctl.d | `kernel-sysctl` | Network, memory and connection tracking values |
+| Kernel ▸ disable IPv6 | `kernel-ipv6` | Turns IPv6 off for the whole machine |
+| Kernel ▸ limits | `kernel-limits` | Higher limits for open files and processes |
+| Kernel ▸ I/O scheduler | `kernel-scheduler` | `none` for SSD and NVMe disks; spinning disks keep theirs |
+| Kernel ▸ autotune | `kernel-autotune` | Sizes some of the limits by the RAM at every boot |
+| Kernel ▸ CPU governor | `kernel-cpufreq` | Steady clock without boost for less input lag; [how it works](docs/cpu-governor.md) |
+| SSH ▸ sshd hardening | `sshd` | Login by key only. It refuses to start when no account has a key that works |
 
-**Security** (Linux)
+<!-- end of items -->
 
-| Item | What it does |
-|---|---|
-| SSH hardening | Login by key only. It refuses to start when no account has a key that works |
-| AppArmor Setup | Puts the enforcing profiles into learning mode and reminds you after 30 days |
-| AppArmor Monitor | A Slack message for blocked actions and changed profiles |
-| USB Monitor | A Slack message when an unknown USB device is plugged in |
+## Without the menu
+
+The same items work as commands, with the names from the tables:
+
+```bash
+./kickstart list                                   # what there is for this machine
+./kickstart run shell-fzf terminal-ncdu --dry-run  # say what would happen, change nothing
+./kickstart run shell-fzf terminal-ncdu            # show the same, ask, then install
+./kickstart status shell-fzf                       # the version, the last run, its log and what was changed
+./kickstart update shell-fzf
+./kickstart uninstall shell-fzf terminal-ncdu
+```
+
+To set up the next machine the same way, write the names into a file:
+
+```
+# laptop.txt
+shell-zsh
+shell-git
+docker
+
+git.name = Ada Lovelace
+git.email = ada@example.com
+```
+
+```bash
+./kickstart run --profile laptop.txt --yes
+```
+
+`--yes` does not ask, and without a terminal nothing starts unless you give it. `sudo` may still want your password. The Slack address is a secret, so a profile cannot hold it: set `KICKSTART_WEBHOOK`, or type it when asked. `list` and `status` print JSON with `--json`.
+
+The exit code is 0 when all went well, 1 when something failed, 2 for a mistake in the command, 3 when an item refused to start and nothing failed, and 130 when you stopped it.
 
 ## Undo
 
-Choose **Uninstall** for the same items. Your original files come back from the copies made before the first change, and files you edited later stay yours.
+Choose **Uninstall** for the same items, in the menu or as a command. Your original files come back from the copies made before the first change, and files you edited later stay yours.
 
 These stay on purpose: your `~/.zshrc` and `~/.gitconfig`, Docker's data in `/var/lib/docker`, and a Neovim configuration that is not LazyVim.
 
@@ -70,6 +114,7 @@ These stay on purpose: your `~/.zshrc` and `~/.gitconfig`, Docker's data in `/va
 - SSH hardening goes into its own file, `/etc/ssh/sshd_config.d/00-kickstart.conf`. Your port and `AllowUsers` stay, and it takes itself back when `sshd` does not accept the result.
 - The Slack address is kept in a file that only root can read.
 - `Ctrl+C` stops the running script too, and a summary says what was done.
+- Every run leaves a log in `~/.local/state/kickstart/logs`, and `./kickstart status` shows the last run of each item.
 
 ## Not for you if
 
@@ -102,6 +147,8 @@ make build
 make test
 tests/container/run.sh 26.04                       # the module scripts, needs Docker
 ```
+
+The tables above come from `modules/*/module.json`. After a change there, run `go generate`.
 
 A push to `main` runs all tests and makes a release: the version comes from the commit messages (`feat` raises the minor version, `!` the major one). GitHub also attests where an archive was built, from v1.12.0 on: `gh attestation verify <archive> --repo dpanic/os-kickstart`.
 
