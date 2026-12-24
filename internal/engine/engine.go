@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dpanic/os-kickstart/v2/internal/detect"
@@ -53,14 +54,27 @@ type Config struct {
 }
 
 // AskSudo returns the names of the items that lead to a call of sudo.
-func AskSudo(items []modules.Module, mode Mode) []string {
+func (c Config) AskSudo(items []modules.Module, mode Mode) []string {
 	var names []string
 	for _, m := range items {
-		if m.AsksSudo(runtime.GOOS, mode == Uninstall, detect.Found) {
+		if c.AsksSudo(m, mode) {
 			names = append(names, m.Label)
 		}
 	}
 	return names
+}
+
+// AsksSudo reports whether the item leads to a call of sudo on this machine.
+func (c Config) AsksSudo(m modules.Module, mode Mode) bool {
+	if m.AsksSudo(runtime.GOOS, mode == Uninstall, detect.Found) {
+		return true
+	}
+	if mode != Uninstall {
+		return false
+	}
+	// The packages that the first run had to bring, such as git, go too.
+	changes, _ := c.State.Changes(m)
+	return slices.ContainsFunc(changes, func(line string) bool { return strings.HasPrefix(line, "package apt ") })
 }
 
 // Event is a piece of news from Do.
@@ -122,7 +136,7 @@ func (r *Run) Do(on func(Event)) {
 	if r.tmpDir, r.cleanup, r.err = kickembed.Extract(r.cfg.Assets); r.err != nil {
 		return
 	}
-	if len(AskSudo(r.items, r.mode)) > 0 {
+	if len(r.cfg.AskSudo(r.items, r.mode)) > 0 {
 		go sudo.KeepAlive(r.ctx)
 	}
 	for i, m := range r.items {
@@ -146,6 +160,7 @@ func (r *Run) step(m modules.Module, onLine func(string)) Result {
 		Script:  m.Script,
 		Args:    Args(m, r.mode),
 		Env:     r.env(m),
+		Stdin:   r.stdin(m),
 		LogDir:  r.LogDir(),
 		LogName: m.ID,
 		Sudo:    m.Root,
@@ -189,10 +204,18 @@ func (r *Run) env(m modules.Module) map[string]string {
 	if slices.Contains(m.Inputs, modules.InputGitIdentity) {
 		env["KICKSTART_USER_NAME"], env["KICKSTART_USER_EMAIL"] = r.inputs.Name, r.inputs.Email
 	}
-	if slices.Contains(m.Inputs, modules.InputWebhook) {
-		env["KICKSTART_WEBHOOK"] = r.inputs.Webhook
+	if r.stdin(m) != "" {
+		env["KICKSTART_WEBHOOK"] = "-"
 	}
 	return env
+}
+
+// stdin hands over the webhook: sudo writes the variables it passes on into the system log.
+func (r *Run) stdin(m modules.Module) string {
+	if r.mode == Uninstall || r.inputs.Webhook == "" || !slices.Contains(m.Inputs, modules.InputWebhook) {
+		return ""
+	}
+	return r.inputs.Webhook + "\n"
 }
 
 // Stop ends the running script, and no further one starts. It does not wait.

@@ -126,7 +126,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case confirmMsg:
 		m.job.Plan(m.selectedModules, m.selectedMode, m.inputs)
-		if len(engine.AskSudo(m.selectedModules, m.selectedMode)) == 0 {
+		if len(m.config.Engine.AskSudo(m.selectedModules, m.selectedMode)) == 0 {
 			return m.start()
 		}
 		return m, func() tea.Msg { return sudoCheckedMsg{ready: sudo.Ready()} }
@@ -139,7 +139,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case sudoPromptedMsg:
 		if msg.err != nil {
-			return m.fail(fmt.Errorf("%w. These modules need it: %s", msg.err, strings.Join(engine.AskSudo(m.selectedModules, m.selectedMode), ", ")))
+			return m.fail(fmt.Errorf("%w. These modules need it: %s", msg.err, strings.Join(m.config.Engine.AskSudo(m.selectedModules, m.selectedMode), ", ")))
 		}
 		return m.start()
 

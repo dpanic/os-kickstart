@@ -118,13 +118,13 @@ func TestRun_CancelStopsAScriptOfRoot(t *testing.T) {
 }
 
 // Needs real sudo, see above: it drops the environment unless it is told not to.
-func TestRun_RootGetsTheEnvironment(t *testing.T) {
+func TestRun_RootGetsTheEnvironmentAndStdin(t *testing.T) {
 	if os.Getenv("KICKSTART_TEST_SUDO") != "1" {
 		t.Skip("set KICKSTART_TEST_SUDO=1 on a throwaway machine with passwordless sudo")
 	}
 	dir := t.TempDir()
-	writeScript(t, dir, "modules/t/a.sh", "#!/bin/bash\necho \"$(id -u) $KICKSTART_ID $KICKSTART_WEBHOOK $*\"\ntr '\\0' ' ' </proc/$PPID/cmdline")
-	res, err := runner.Run(t.Context(), runner.Params{TmpDir: dir, Script: "t/a.sh", Sudo: true, Env: map[string]string{"KICKSTART_ID": "x", "KICKSTART_WEBHOOK": "https://secret"}})
+	writeScript(t, dir, "modules/t/a.sh", "#!/bin/bash\nread -r secret\necho \"$(id -u) $KICKSTART_ID $secret $*\"\ntr '\\0' ' ' </proc/$PPID/cmdline")
+	res, err := runner.Run(t.Context(), runner.Params{TmpDir: dir, Script: "t/a.sh", Sudo: true, Env: map[string]string{"KICKSTART_ID": "x"}, Stdin: "https://secret\n"})
 	if err != nil {
 		t.Fatal(err)
 	}

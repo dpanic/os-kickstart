@@ -24,7 +24,7 @@ give_key() { install -d -m 700 -o dev -g dev /home/dev/.ssh; install -m 600 -o d
 D=/etc/ssh/sshd_config.d
 cp -a /etc/ssh /root/ssh-fresh
 fresh() {
-    rm -rf /etc/ssh /home/dev/.ssh /root/.ssh; cp -a /root/ssh-fresh /etc/ssh
+    rm -rf /etc/ssh /home/dev/.ssh /root/.ssh /home/dev/.local/state/kickstart; cp -a /root/ssh-fresh /etc/ssh
     mkdir -p /run/sshd "$D"; systemctl restart ssh
 }
 effective() { sshd -T -C user=dev,host=x,addr=203.0.113.1 | grep -Ex "$1" >/dev/null || fail "sshd does not say: $1"; }
@@ -99,6 +99,9 @@ echo "--- a failed restart is reported and undone"
 fresh; give_key; snapshot before; touch /tmp/restart-fails
 ko module sshd/setup.sh; code 1; [[ "$(reason)" == *"did not restart"* ]] || fail "the last error is not the reason"; lacks "password login off"
 snapshot after; same before after; by_password 22 || fail "the old settings are not back"
+# On a machine that v1.12.0 has hardened, that is what it goes back to.
+ok last_module sshd/setup.sh; snapshot before; touch /tmp/restart-fails; ko module sshd/setup.sh; code 1
+snapshot after; same before after; ! by_password 22 || fail "the password works again"
 
 echo "--- from v1.11.0 with a good backup"
 fresh; give_key; echo 'AllowUsers dev' >>/etc/ssh/sshd_config; sed -i '1i Port 2222' /etc/ssh/sshd_config
