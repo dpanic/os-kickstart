@@ -20,12 +20,17 @@ by **Dusan Panic** \<dpanic@gmail.com\>
 
 ## Quick Start
 
-**Download the latest release:**
+**Download the latest release** (Linux, amd64 or arm64):
 
 ```bash
-curl -sSL https://github.com/dpanic/os-kickstart/releases/latest/download/kickstart_linux_amd64.tar.gz | tar xz
+file="kickstart_linux_$(dpkg --print-architecture).tar.gz"
+url=https://github.com/dpanic/os-kickstart/releases/latest/download
+curl -fsSL -O "$url/$file" -O "$url/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt && tar xzf "$file" kickstart
 ./kickstart
 ```
+
+On macOS the file is `kickstart_darwin_arm64.tar.gz` (Apple silicon) or `kickstart_darwin_amd64.tar.gz` (Intel), and `shasum -a 256` takes the place of `sha256sum`.
 
 **Or build from source:**
 
@@ -64,13 +69,16 @@ go install github.com/dpanic/os-kickstart@latest
 |--------|-------------|
 | GNOME Optimize | Disable animations, sounds, hot corners; flat mouse accel; faster key repeat; desktop never swapped and first in line for the CPU |
 | Nautilus Optimize | Restrict Tracker indexing, limit thumbnails, clear cache |
-| AppArmor Setup | Learning mode + Slack reminder after 7 days |
+| AppArmor Setup | Learning mode for the profiles that enforce + Slack reminder after 30 days |
+| AppArmor Monitor | Slack alerts for blocked actions, changed profiles and a stopped AppArmor service |
+| USB Monitor | Slack alert when an unknown USB device is plugged in, hourly digest |
 | Kernel sysctl | Network, memory, conntrack tuning |
+| Kernel disable IPv6 | Turns IPv6 off for the whole machine; the sysctl item leaves it on |
 | Kernel limits | File descriptor & process limits |
 | Kernel I/O scheduler | `none` for SSD/NVMe |
 | Kernel autotune | RAM-based dynamic kernel params at boot |
 | Kernel CPU governor | Performance pin, pre-boost freq cap, user RTTIME (see below) |
-| SSH hardening | OpenSSH server hardening (disables password auth) |
+| SSH hardening | OpenSSH login by key only, in `/etc/ssh/sshd_config.d/00-kickstart.conf`; refuses when no account has a usable key |
 
 ### Installations
 
@@ -84,6 +92,7 @@ go install github.com/dpanic/os-kickstart@latest
 | direnv | Per-directory environment variables |
 | zsh plugins | autosuggestions + syntax-highlighting |
 | nvm | Node.js version manager |
+| fnm | Node.js version manager, alternative to nvm |
 | byobu + tmux | Terminal multiplexer with mouse support *(Linux)* |
 | git config | LFS, SSH-over-HTTPS, gitconfig template |
 
@@ -106,10 +115,10 @@ go install github.com/dpanic/os-kickstart@latest
 
 | App | Description |
 |-----|-------------|
-| Google Chrome | APT repo |
+| Google Chrome | APT repo (amd64) |
 | Brave | APT repo |
-| Signal Desktop | APT repo |
-| PeaZip | Archive manager (200+ formats) |
+| Signal Desktop | APT repo (amd64) |
+| PeaZip | Archive manager (200+ formats, amd64) |
 
 ---
 
@@ -128,7 +137,7 @@ Pins the CPU for desktop input latency. Skipped on laptop/tablet chassis (types 
 
 No `DefaultLimitRTPRIO`. It is not needed — rtkit holds `CAP_SYS_NICE` and grants `SCHED_RR` regardless of the client's `RLIMIT_RTPRIO` — and it cannot work from `user.conf.d` anyway: the user manager inherits a hard limit of `0` from `user@.service` and cannot raise its own hard limit, so systemd clamps it. `systemctl --user show -p DefaultLimitRTPRIO` reports `95` while `/proc/<pid>/limits` still reads `0`. Setting it for real (from `/etc/systemd/system/user@.service.d/`) would grant every process in the session `SCHED_FIFO` up to 95 — above every threaded IRQ handler at FIFO 50 — for no benefit.
 
-A handmade `/etc/systemd/system/cpu-freq-cap.service`, if present, is disabled (not deleted). Uninstall stops the units, restores `powersave` + full freq range, sets PPD `balanced`, removes the RTTIME drop-in, and prints how to re-enable your `cpu-freq-cap.service`.
+A handmade `/etc/systemd/system/cpu-freq-cap.service`, if present, is disabled (not deleted). Uninstall stops the units, puts back the governor, frequency range, boost and PPD profile recorded before the first pin, removes the RTTIME drop-in, and prints how to re-enable your `cpu-freq-cap.service`.
 
 ---
 
@@ -154,7 +163,7 @@ After selecting items, choose a mode:
 |------|-------------|
 | **Install** | Fresh install, skips already-installed items |
 | **Update** | Refresh to latest versions |
-| **Uninstall** | Remove installed tools, revert optimizations from backups |
+| **Uninstall** | Remove installed tools, revert optimizations, keep your own files |
 
 Status badges in the menu:
 
@@ -168,11 +177,11 @@ Status badges in the menu:
 
 | | Requirement |
 |-|-------------|
-| Linux | Ubuntu 24.04 (GNOME 46) or 26.04 LTS "Resolute Raccoon" (GNOME 50) — **tested on both** |
+| Linux | Ubuntu 24.04 (GNOME 46) or 26.04 LTS "Resolute Raccoon" (GNOME 50) |
 | macOS | macOS with Homebrew |
 | Network | Internet connection for downloads |
 
-> **Ubuntu 26.04 support:** all modules are tested on Ubuntu 26.04 (kernel 7.0, GNOME 50, OpenSSH 10.2, AppArmor 5.0). See the `fix(modules): Ubuntu 26.04 (resolute) compatibility` work for the specific adaptations.
+CI runs module scripts in Ubuntu 24.04 and 26.04 containers (`tests/container`). macOS, a desktop session and a booted kernel are not part of it.
 
 ---
 
@@ -180,12 +189,15 @@ Status badges in the menu:
 
 ```bash
 make build           # Build binary
-make test            # Run tests
+make test            # Run the Go tests
+tests/container/run.sh 26.04   # Run the module scripts in containers (needs Docker)
 make run             # Run from source
 make release-local   # GoReleaser snapshot
 ```
 
-Releases are automated via GitHub Actions — push a `v*` tag to create a release with binaries for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64.
+A push to `main` makes a release: GitHub Actions runs all tests, computes the next version from the commit messages since the last tag (`feat` raises the minor version, a `!` after the type or `BREAKING CHANGE:` the major one, anything else the patch), tags it, and publishes binaries for linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 with `checksums.txt`. A push that changes only `README.md`, `docs/` or `.github/` releases nothing. Do not push tags by hand.
+
+From v1.12.0 on, GitHub also attests where each archive was built: `gh attestation verify <archive> --repo dpanic/os-kickstart`.
 
 ---
 
@@ -193,8 +205,11 @@ Releases are automated via GitHub Actions — push a `v*` tag to create a releas
 
 - Existing `~/.zshrc` is never overwritten (instructions printed instead)
 - Existing `~/.config/nvim` is backed up before LazyVim clone
-- Snap-related AppArmor profiles stay in enforce mode
-- **Uninstall** restores system configs from `.bak-kickstart` backups
+- Snap-related AppArmor profiles stay in enforce mode, and the ones Ubuntu ships as `unconfined` are not touched
+- AppArmor uninstall enforces again only the profiles that setup switched to learning
+- The webhook address is kept in a file that only root can read
+- SSH hardening leaves your own `sshd_config` settings (port, `AllowUsers`) alone and undoes itself when sshd does not accept the result
+- **Uninstall** puts back your originals from `.bak-kickstart` and keeps files you changed yourself
 - Docker data (`/var/lib/docker`) is preserved on uninstall
 - CPU governor pin is a no-op on laptops unless `KICKSTART_CPU_GOVERNOR=force`
 - User RTTIME needs a reboot when linger is on (`user@UID.service` survives logout), else a new login; it bounds a runaway RT thread with `SIGXCPU`/`SIGKILL`
@@ -204,7 +219,7 @@ Releases are automated via GitHub Actions — push a `v*` tag to create a releas
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 ---
 

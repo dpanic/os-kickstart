@@ -3,19 +3,20 @@ set -euo pipefail
 
 # AppArmor release watcher -- installer
 # Author: Dusan Panic <dpanic@gmail.com>
+# A tool for the author's own machines, not a kickstart module: it is in no menu and in no
+# release binary. It needs an ntfy server.
 # Installs apparmor-version-check.sh + a 30-day systemd timer that pushes an
 # ntfy alert when a non-prerelease apparmor lands, or when a package upgrade
 # puts the allow-everything naming stubs back into complain mode.
 #
-# Usage:
-#   sudo ./version-watch.sh [/path/to/.envrc]
-#   sudo ./version-watch.sh --update
+# Usage, with NTFY_URL, NTFY_TOPIC and NTFY_AUTH (user:password) in the environment:
+#   sudo --preserve-env=NTFY_URL,NTFY_TOPIC,NTFY_AUTH ./version-watch.sh
+#   sudo ./version-watch.sh --update      keeps the stored values
 #   sudo ./version-watch.sh --uninstall
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-source "$REPO_DIR/lib.sh"
+source "$SCRIPT_DIR/../modules/lib.sh"
 
 CHECK_SCRIPT="/usr/local/bin/apparmor-version-check.sh"
 STATE_DIR="/var/lib/apparmor-version-watch"
@@ -30,7 +31,6 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 parse_update_flag "$@"
-ENVRC="${_CLEAN_ARGS[0]:-/home/user/projects/1681377694/.envrc}"
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
 
@@ -55,29 +55,16 @@ echo "[1/5] Creating state directory..."
 mkdir -p "$STATE_DIR"
 echo "  done."
 
-echo "[2/5] Rendering ntfy credentials to $ENV_FILE..."
-# Credentials live only in .envrc; render them into a root-only env file so the
-# timer can alert without the repo ever carrying a secret.
-if [[ ! -r "$ENVRC" ]]; then
-    echo "  Error: cannot read $ENVRC -- pass the path as the first argument."
-    exit 1
+echo "[2/5] Storing the ntfy address and login in $ENV_FILE..."
+if [[ "$UPDATE" == true && -z "${NTFY_URL:-}" && -f "$ENV_FILE" ]]; then
+    echo "  keeping the stored values."
+else
+    : "${NTFY_URL:?is not set}" "${NTFY_TOPIC:?is not set}" "${NTFY_AUTH:?is not set}"
+    # The check script sources this file as root, hence the quoting.
+    command install -m 600 /dev/null "$ENV_FILE"
+    printf '%s=%q\n' NTFY_URL "$NTFY_URL" NTFY_TOPIC "$NTFY_TOPIC" NTFY_AUTH "$NTFY_AUTH" > "$ENV_FILE"
+    echo "  done (mode 600, values not echoed)."
 fi
-set -a
-# shellcheck source=/dev/null
-. "$ENVRC"
-set +a
-: "${NTFY_URL:?NTFY_URL missing from $ENVRC}"
-: "${NTFY_TOPIC:?NTFY_TOPIC missing from $ENVRC}"
-: "${NTFY_AUTH:?NTFY_AUTH missing from $ENVRC}"
-
-umask 077
-cat > "$ENV_FILE" << EOF
-NTFY_URL=${NTFY_URL}
-NTFY_TOPIC=${NTFY_TOPIC}
-NTFY_AUTH=${NTFY_AUTH}
-EOF
-chmod 600 "$ENV_FILE"
-echo "  done (mode 600, values not echoed)."
 
 echo "[3/5] Installing check script to $CHECK_SCRIPT..."
 cp "$SCRIPT_DIR/version-check.sh" "$CHECK_SCRIPT"
@@ -127,7 +114,7 @@ echo "  Timer:   systemctl list-timers apparmor-version-watch.timer"
 echo "  Logs:    journalctl -u apparmor-version-watch.service"
 echo "  Manual:  sudo $CHECK_SCRIPT"
 echo ""
-echo "Alerts (ntfy topic from .envrc) fire when:"
+echo "Alerts fire when:"
 echo "  - a non-prerelease apparmor becomes installable      (priority high)"
 echo "  - a non-prerelease apparmor is staged in -proposed   (priority default)"
 echo "  - naming stubs are back in complain mode             (priority urgent)"

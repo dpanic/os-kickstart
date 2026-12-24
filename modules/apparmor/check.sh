@@ -40,6 +40,7 @@ last_alert_ts() {
     fi
 }
 
+# Fails when the alert was held back or not delivered, so that the caller keeps it for the next run.
 send_webhook() {
     local text="$1"
     local now
@@ -50,22 +51,23 @@ send_webhook() {
 
     if [[ $diff -lt $RATE_LIMIT_SECONDS ]]; then
         logger "apparmor-monitor: alert suppressed (rate limit, ${diff}s < ${RATE_LIMIT_SECONDS}s)"
-        return 0
+        return 1
     fi
 
     local payload
     payload=$(printf '{"username":"AppArmor Monitor","icon_emoji":":shield:","text":"%s"}' "$text")
 
     local http_code
-    http_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$WEBHOOK_URL" \
+    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
         -H 'Content-Type: application/json' \
-        -d "$payload")
+        -d "$payload") || true
 
     if [[ "$http_code" == "200" ]]; then
         echo "$now" > "$STATE_DIR/last-alert"
         logger "apparmor-monitor: alert sent (HTTP $http_code)"
     else
         logger "apparmor-monitor: webhook POST failed (HTTP $http_code)"
+        return 1
     fi
 }
 
@@ -140,7 +142,7 @@ check_health() {
         msg+=$'\n'"| --- | --- |"
         msg+=$'\n'"| Start service | \`sudo systemctl start apparmor\` |"
         msg+=$'\n'"| Check status | \`sudo systemctl status apparmor\` |"
-        send_webhook "$(json_escape "$msg")"
+        send_webhook "$(json_escape "$msg")" || true
         return 1
     fi
     return 0
@@ -490,16 +492,19 @@ for p in switched_to_enforce:
     msg+=$'\n'"sudo aa-status"
     msg+=$'\n'"\`\`\`"
 
-    send_webhook "$(json_escape "$msg")"
-
-    echo "$current_json" > "$STATE_DIR/baseline.json"
+    # The baseline moves only once the alert is out; until then every run finds the change again.
+    if send_webhook "$(json_escape "$msg")"; then
+        echo "$current_json" > "$STATE_DIR/baseline.json"
+    fi
 }
 
 # ── Main ────────────────────────────────────────────────────────────────────
 
 check_health || true
-check_violations
+# Before the violations: a DENIED alert on every run would hold this one back forever.
 check_tamper
-
-date +%s > "$STATE_DIR/last-check"
+# Same rule as the baseline: denials whose alert did not go out stay in the next period.
+if check_violations; then
+    date +%s > "$STATE_DIR/last-check"
+fi
 logger "apparmor-monitor: check completed"

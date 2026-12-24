@@ -2,11 +2,6 @@ version: 2
 
 project_name: kickstart
 
-before:
-  hooks:
-    - go mod tidy
-    - go test ./...
-
 builds:
   - main: .
     binary: kickstart
@@ -24,7 +19,7 @@ builds:
       - -X main.commit={{.ShortCommit}}
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:

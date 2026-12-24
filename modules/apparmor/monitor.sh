@@ -71,13 +71,13 @@ fi
 
 echo "=== AppArmor Continuous Monitor Setup ==="
 echo "  Check interval: every ${CHECK_INTERVAL}"
-echo "  Webhook: ${WEBHOOK_URL:0:50}..."
+echo "  Webhook: $(cut -d/ -f1-3 <<< "$WEBHOOK_URL")/..."
 echo ""
 
 echo "[1/5] Creating state directory..."
 mkdir -p "$STATE_DIR"
+command install -m 600 /dev/null "$STATE_DIR/webhook-url"
 echo "$WEBHOOK_URL" > "$STATE_DIR/webhook-url"
-chmod 600 "$STATE_DIR/webhook-url"
 
 aa-status --json 2>/dev/null > "$STATE_DIR/baseline.json" || \
     aa-status 2>/dev/null > "$STATE_DIR/baseline.txt" || true
@@ -142,14 +142,14 @@ ACTIVATE_MSG+=$'\n'"| Interval | every ${CHECK_INTERVAL} |"
 ACTIVATE_MSG+=$'\n'"| Alerts | DENIED, ALLOWED, tamper, service down |"
 ACTIVATE_MSG+=$'\n'"| Rate limit | max 1 alert per 5 min |"
 ACTIVATE_JSON=$(printf '%s' "$ACTIVATE_MSG" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed ':a;N;$!ba;s/\n/\\n/g')
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$WEBHOOK_URL" \
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
   -H 'Content-Type: application/json' \
-  -d "{\"username\":\"AppArmor Monitor\",\"icon_emoji\":\":shield:\",\"text\":\"${ACTIVATE_JSON}\"}")
+  -d "{\"username\":\"AppArmor Monitor\",\"icon_emoji\":\":shield:\",\"text\":\"${ACTIVATE_JSON}\"}") || true
 
 if [[ "$HTTP_CODE" == "200" ]]; then
     echo "  webhook test: OK (HTTP $HTTP_CODE)"
 else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- check the URL"
+    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the monitor is in place, but check the address"
 fi
 echo "  done."
 

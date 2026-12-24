@@ -81,13 +81,13 @@ fi
 echo "=== USB Monitor Setup ==="
 echo "  Trigger:  udev rule (real-time)"
 echo "  Digest:   systemd timer every ${DIGEST_INTERVAL}"
-echo "  Webhook:  ${WEBHOOK_URL:0:50}..."
+echo "  Webhook:  $(cut -d/ -f1-3 <<< "$WEBHOOK_URL")/..."
 echo ""
 
 echo "[1/6] Creating state directory..."
 mkdir -p "$STATE_DIR"
+command install -m 600 /dev/null "$STATE_DIR/webhook-url"
 echo "$WEBHOOK_URL" > "$STATE_DIR/webhook-url"
-chmod 600 "$STATE_DIR/webhook-url"
 echo "  done."
 
 echo "[2/6] Allowlist setup..."
@@ -164,19 +164,19 @@ ACTIVATE_MSG+=$'\n\n'"| Setting | Value |"
 ACTIVATE_MSG+=$'\n'"| --- | --- |"
 ACTIVATE_MSG+=$'\n'"| Hostname | \`$(hostname)\` |"
 ACTIVATE_MSG+=$'\n'"| Trigger | udev rule (real-time) |"
-ALLOW_COUNT=$(grep -cE '^[0-9a-f]{4}:[0-9a-f]{4}$' "$ALLOW_FILE" 2>/dev/null || echo 0)
+ALLOW_COUNT=$(grep -cE '^[0-9a-f]{4}:[0-9a-f]{4}$' "$ALLOW_FILE" || true)
 ACTIVATE_MSG+=$'\n'"| Allowlist | ${ALLOW_COUNT} trusted devices |"
 ACTIVATE_MSG+=$'\n'"| Burst limit | max 3 alerts per 5 min |"
 ACTIVATE_MSG+=$'\n'"| Digest | every ${DIGEST_INTERVAL} (catches suppressed events) |"
 ACTIVATE_JSON=$(printf '%s' "$ACTIVATE_MSG" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed ':a;N;$!ba;s/\n/\\n/g')
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$WEBHOOK_URL" \
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
   -H 'Content-Type: application/json' \
-  -d "{\"username\":\"USB Monitor\",\"icon_emoji\":\":electric_plug:\",\"text\":\"${ACTIVATE_JSON}\"}")
+  -d "{\"username\":\"USB Monitor\",\"icon_emoji\":\":electric_plug:\",\"text\":\"${ACTIVATE_JSON}\"}") || true
 
 if [[ "$HTTP_CODE" == "200" ]]; then
     echo "  webhook test: OK (HTTP $HTTP_CODE)"
 else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- check the URL"
+    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the monitor is in place, but check the address"
 fi
 echo "  done."
 
