@@ -1,6 +1,7 @@
+# shellcheck shell=bash
+# Every item the way the program runs it, one component per call. The cases alone-* install each by
+# itself on a machine that has none of the tools it needs, the cases order-* all of them together.
 . /src/tests/container/assert.sh
-# Every item the way the program runs it, one component per call: alone on a machine that has none
-# of the tools it needs, and then all of them, installed and taken back in different orders.
 
 need_system; stub systemctl
 apt-get purge -y -qq curl >/dev/null 2>&1; apt-get autoremove --purge -y -qq >/dev/null 2>&1
@@ -26,11 +27,18 @@ item() {
 }
 
 snapshot before
-for i in "${ITEMS[@]}"; do
-    echo "--- $i alone"
-    ok item "$i"; [[ -f /home/dev/.local/state/kickstart/items/${i%%:*} ]] || fail "no record"
-    ok item "$i" --uninstall; snapshot after; same before after "$NOISE"
-done
+
+# alone N: every third item, from the Nth, installed and taken back by itself.
+alone() {
+    local n i
+    for ((n = $1 - 1; n < ${#ITEMS[@]}; n += 3)); do
+        i="${ITEMS[n]}"
+        echo "--- $i alone"
+        ok item "$i"; [[ -f /home/dev/.local/state/kickstart/items/${i%%:*} ]] || fail "no record"
+        ok item "$i" --uninstall; snapshot after; same before after "$NOISE"
+    done
+    echo "all good"
+}
 
 # all_in ORDER...: each once more after the last one, which may not change anything.
 all_in() {
@@ -45,9 +53,5 @@ none_left() {
     snapshot after; same before after "$NOISE"; [[ ! -e /home/dev/.local/state/kickstart ]] || fail "a record is left"
 }
 
-echo "--- all from the last to the first, taken back in the same order"
+# shellcheck disable=SC2034  # used by the cases
 mapfile -t LAST_FIRST < <(printf '%s\n' "${ITEMS[@]}" | tac)
-all_in "${LAST_FIRST[@]}"; none_left "${LAST_FIRST[@]}"
-echo "--- all from the first to the last, taken back the other way round"
-all_in "${ITEMS[@]}"; none_left "${LAST_FIRST[@]}"
-echo "all good"
