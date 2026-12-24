@@ -32,31 +32,38 @@ if [[ "$UNINSTALL" == true ]]; then
 fi
 
 install_go() {
-    local label="$1"
-    GO_VERSION=$(curl -fsSL https://go.dev/VERSION?m=text | head -1)
-
+    local label="$1" list file
+    need_arch "Go" amd64 arm64
+    ensure_cmd curl
+    # The list names the newest release first, each file with its checksum.
+    list="$(curl -fsSL 'https://go.dev/dl/?mode=json')" || list=""
+    GO_VERSION="$(awk -F'"' '$2 == "version" && !v { v = $4 } END { print v }' <<<"$list")"
     if [[ -z "$GO_VERSION" ]]; then
-        echo "  ERROR: could not determine latest Go version"
+        error "could not determine latest version of Go (see https://go.dev/dl/)"
         exit 1
     fi
+    if is_macos; then file="$GO_VERSION.darwin"; else file="$GO_VERSION.linux"; fi
+    file="$file-$(machine_arch).tar.gz"
 
     $label "downloading $GO_VERSION from go.dev"
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"; sudo rm -rf "$GO_INSTALL_DIR.kickstart"' EXIT
+    echo "  downloading: https://go.dev/dl/$file"
+    curl -fsSL -o "$TMP_DIR/$file" "https://go.dev/dl/$file"
+    check_sha256 "$TMP_DIR/$file" \
+        "$(awk -F'"' -v f="$file" '$2 == "filename" { hit = ($4 == f) } hit && $2 == "sha256" { print $4 }' <<<"$list")"
 
-    if is_linux; then
-        GO_URL="https://go.dev/dl/${GO_VERSION}.linux-amd64.tar.gz"
-    elif is_macos; then
-        local arch="amd64"
-        [[ "$(uname -m)" == "arm64" ]] && arch="arm64"
-        GO_URL="https://go.dev/dl/${GO_VERSION}.darwin-${arch}.tar.gz"
+    # The Go that is there stays until the new one has run.
+    sudo rm -rf "$GO_INSTALL_DIR.kickstart"
+    sudo mkdir -p "$GO_INSTALL_DIR.kickstart"
+    sudo tar -C "$GO_INSTALL_DIR.kickstart" -xzf "$TMP_DIR/$file"
+    if ! "$GO_INSTALL_DIR.kickstart/go/bin/go" version >/dev/null; then
+        error "the downloaded Go does not run on this machine. Nothing was changed."
+        exit 1
     fi
-
-    TMP_DIR=$(mktemp -d /tmp/go-XXXXXX)
-    echo "  downloading: $GO_URL"
-    curl -fsSL -o "$TMP_DIR/go.tar.gz" "$GO_URL"
     sudo rm -rf "$GO_INSTALL_DIR"
-    sudo tar -C /usr/local -xzf "$TMP_DIR/go.tar.gz"
-    rm -rf "$TMP_DIR"
-    echo "  installed: $("$GO_INSTALL_DIR/bin/go" version 2>/dev/null || echo "$GO_VERSION")"
+    sudo mv "$GO_INSTALL_DIR.kickstart/go" "$GO_INSTALL_DIR"
+    echo "  installed: $("$GO_INSTALL_DIR/bin/go" version)"
 }
 
 echo "[1/2] go..."
@@ -64,7 +71,8 @@ if command -v go &>/dev/null || [[ -x "$GO_INSTALL_DIR/bin/go" ]]; then
     if [[ "$UPDATE" == true ]]; then
         install_go update
     else
-        skip "go $(go version 2>/dev/null | awk '{print $3}') already installed"
+        GO_BIN="$(command -v go || echo "$GO_INSTALL_DIR/bin/go")"
+        skip "$("$GO_BIN" version | awk '{print $3}') already installed ($GO_BIN)"
     fi
 else
     install_go install
@@ -72,8 +80,13 @@ fi
 
 echo "[2/2] PATH..."
 GO_PATH_LINE='export PATH=$PATH:/usr/local/go/bin'
-if echo "$PATH" | grep -q "/usr/local/go/bin"; then
-    skip "/usr/local/go/bin already in PATH"
+OTHER_GO="$(command -v go || true)"
+if [[ -n "$OTHER_GO" && "$OTHER_GO" != "$GO_INSTALL_DIR/bin/go" && -x "$GO_INSTALL_DIR/bin/go" ]]; then
+    warn "\"go\" on your PATH is still $OTHER_GO ($("$OTHER_GO" version | awk '{print $3}')), which kickstart did not install."
+    echo "    To use $GO_INSTALL_DIR, remove the other one or put this in your .zshrc or .profile:"
+    echo '    export PATH=/usr/local/go/bin:$PATH'
+elif [[ -n "$OTHER_GO" ]]; then
+    skip "go is on PATH ($OTHER_GO)"
 else
     echo "  Add to your .zshrc or .profile:"
     echo "    $GO_PATH_LINE"

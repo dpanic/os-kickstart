@@ -18,21 +18,23 @@ echo "=== Docker $TITLE ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
-    if command -v docker &>/dev/null; then
-        if is_macos; then
-            remove "removing Docker Desktop"
-            brew uninstall --cask docker 2>/dev/null || true
-        elif is_linux; then
-            remove "removing Docker packages"
-            sudo apt-get remove -y docker-ce docker-ce-cli containerd.io \
-                docker-buildx-plugin docker-compose-plugin 2>/dev/null || true
-            sudo rm -f /etc/docker/daemon.json
-            sudo rm -f /etc/apt/sources.list.d/docker.list
-            sudo rm -f /etc/apt/keyrings/docker.asc
-            echo "  note: docker data in /var/lib/docker left intact (remove manually if needed)"
+    if is_macos; then
+        remove "removing Docker Desktop"
+        brew_remove docker --cask
+    elif is_linux; then
+        remove "removing Docker packages"
+        apt_remove docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+        CFG_BEFORE="$(file_sha256 /etc/docker/daemon.json)"
+        remove_ours /etc/docker/daemon.json "$SCRIPT_DIR/daemon.json"
+        sudo rm -f /etc/apt/sources.list.d/docker.list /etc/apt/keyrings/docker.asc
+        drop_template docker-daemon.json
+        if command -v docker &>/dev/null; then
+            skip "Docker of another origin (such as Ubuntu's docker.io) was not installed by kickstart, left as it is"
+            if [[ "$(file_sha256 /etc/docker/daemon.json)" != "$CFG_BEFORE" ]]; then
+                sudo systemctl restart docker || warn "docker did not restart; see: journalctl -u docker"
+            fi
         fi
-    else
-        skip "docker not installed"
+        echo "  note: docker data in /var/lib/docker left intact (remove manually if needed)"
     fi
     echo ""
     echo "=== Docker uninstall complete ==="
@@ -83,8 +85,13 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
     if docker compose version &>/dev/null; then
         skip "docker compose $(docker compose version --short 2>/dev/null || echo '?') already installed"
     else
-        install "docker compose should have been installed with docker-compose-plugin"
-        pkg_install docker-compose-plugin
+        install "installing docker compose"
+        # Ubuntu's own docker.io has its compose in Ubuntu's archive, not in Docker's.
+        if apt-cache show docker-compose-plugin &>/dev/null; then
+            pkg_install docker-compose-plugin
+        else
+            pkg_install docker-compose-v2
+        fi
     fi
 
     # [3/4] Add current user to docker group
@@ -107,12 +114,12 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
     DAEMON_CFG="/etc/docker/daemon.json"
     if [[ -f "$DAEMON_CFG" ]]; then
         skip "$DAEMON_CFG already exists (not overwriting)"
-        echo "  Review template: $SCRIPT_DIR/daemon.json"
+        echo "  Review template: $(keep_template "$SCRIPT_DIR/daemon.json" docker-daemon.json)"
     else
         install "deploying optimized daemon.json"
         sudo mkdir -p /etc/docker
         sudo cp "$SCRIPT_DIR/daemon.json" "$DAEMON_CFG"
-        sudo systemctl restart docker 2>/dev/null || true
+        sudo systemctl restart docker || warn "docker did not restart, the new settings are not in use; see: journalctl -u docker"
     fi
 
 else

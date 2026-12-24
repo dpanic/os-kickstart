@@ -19,7 +19,7 @@ func repoRoot(t *testing.T) string {
 func TestCPUGovernorScript(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	script := filepath.Join(root, "modules", "kernel", "cpu-governor-test.sh")
+	script := filepath.Join(root, "tests", "kernel", "cpu-governor-test.sh")
 	cmd := exec.Command("bash", script)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()

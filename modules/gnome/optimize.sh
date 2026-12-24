@@ -11,29 +11,59 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$REPO_DIR/lib.sh"
 parse_update_flag "$@"
 
+# "SCHEMA KEY VALUE" of kickstart's settings.
+SETTINGS=(
+    "org.gnome.desktop.interface enable-animations false"
+    "org.gnome.desktop.sound event-sounds false"
+    "org.gnome.desktop.interface enable-hot-corners false"
+    "org.gnome.desktop.peripherals.mouse accel-profile 'flat'"
+    "org.gnome.desktop.peripherals.keyboard delay uint32 250"
+    "org.gnome.desktop.peripherals.keyboard repeat-interval uint32 20"
+)
+# What was there before: "set SCHEMA KEY VALUE", "disabled EXTENSION", "enabled EXTENSION".
+STATE="$KICKSTART_STATE/gnome"
+
 SLICE_DROPIN="$HOME/.config/systemd/user/session.slice.d/10-kickstart-desktop.conf"
 
 if [[ "$UNINSTALL" == true ]]; then
     echo "=== GNOME Optimization -- Revert ==="
     echo ""
-    echo "[1/4] Re-enabling animations, sounds, hot corners..."
-    gsettings set org.gnome.desktop.interface enable-animations true
-    gsettings set org.gnome.desktop.sound event-sounds true
-    gsettings set org.gnome.desktop.interface enable-hot-corners true
-    echo "  done."
+    if [[ ! -f "$STATE" && ! -f "$SLICE_DROPIN" ]]; then
+        skip "kickstart has no record of changes to this desktop; nothing to revert"
+        exit 0
+    fi
+    echo "[1/4] Restoring animations, sounds, hot corners, mouse and keyboard..."
+    for s in "${SETTINGS[@]}"; do
+        read -r schema key value <<<"$s"
+        before="$(awk -v s="$schema" -v k="$key" '$1 == "set" && $2 == s && $3 == k { sub(/^[^ ]+ [^ ]+ [^ ]+ /, ""); print }' "$STATE" 2>/dev/null)" || true
+        if [[ -n "$before" ]]; then
+            gsettings set "$schema" "$key" "$before"
+            echo "  $key: $before"
+        elif [[ "$(gsettings get "$schema" "$key")" == "$value" ]]; then
+            # An earlier kickstart did not record what was there.
+            gsettings reset "$schema" "$key"
+            echo "  $key: default of the system"
+        fi
+    done
 
-    echo "[2/4] Restoring mouse accel and keyboard repeat..."
-    gsettings set org.gnome.desktop.peripherals.mouse accel-profile 'default'
-    gsettings set org.gnome.desktop.peripherals.keyboard delay 500
-    gsettings set org.gnome.desktop.peripherals.keyboard repeat-interval 30
-    echo "  done."
+    echo "[2/4] Extensions kickstart turned off..."
+    while read -r what ext; do
+        [[ "$what" == disabled ]] || continue
+        if gnome-extensions enable "$ext" 2>/dev/null; then echo "  enabled: $ext"; else warn "$ext could not be enabled"; fi
+    done < <(cat "$STATE" 2>/dev/null)
+    if [[ ! -f "$STATE" ]] || grep -q '^unknown' "$STATE"; then
+        echo "  An earlier kickstart turned extensions off without a record. These are off now:"
+        gnome-extensions list --disabled 2>/dev/null | sed 's/^/    /' || true
+        echo "  To turn one on: gnome-extensions enable NAME"
+    fi
 
-    echo "[3/4] Re-enabling all GNOME extensions..."
-    ALL_EXTENSIONS=$(gnome-extensions list 2>/dev/null)
-    while IFS= read -r ext; do
-        [[ -z "$ext" ]] && continue
-        gnome-extensions enable "$ext" 2>/dev/null && echo "  enabled: $ext" || true
-    done <<< "$ALL_EXTENSIONS"
+    echo "[3/4] Extensions kickstart turned on..."
+    while read -r what ext; do
+        [[ "$what" == enabled ]] || continue
+        if gnome-extensions disable "$ext" 2>/dev/null; then echo "  disabled: $ext"; fi
+    done < <(cat "$STATE" 2>/dev/null)
+    rm -f "$STATE"
+    rmdir "$KICKSTART_STATE" 2>/dev/null || true
 
     echo "[4/4] Removing the desktop's swap ban and CPU share..."
     rm -f "$SLICE_DROPIN"
@@ -61,20 +91,32 @@ KEEP_EXTENSIONS=(
 echo "=== GNOME Desktop Optimization ==="
 echo ""
 
-echo "[1/5] Disabling animations, event sounds, hot corners..."
-gsettings set org.gnome.desktop.interface enable-animations false
-gsettings set org.gnome.desktop.sound event-sounds false
-gsettings set org.gnome.desktop.interface enable-hot-corners false
-echo "  done."
+# Once: a second run would record kickstart's own values as the earlier ones.
+if [[ ! -f "$STATE" ]]; then
+    mkdir -p "$KICKSTART_STATE"
+    same=0
+    record=""
+    for s in "${SETTINGS[@]}"; do
+        read -r schema key value <<<"$s"
+        now="$(gsettings get "$schema" "$key")"
+        if [[ "$now" == "$value" ]]; then same=$((same + 1)); fi
+        record+="set $schema $key $now"$'\n'
+    done
+    # An earlier release was here and kept no record: the old values are not known.
+    if [[ -f "$SLICE_DROPIN" || "$same" -eq "${#SETTINGS[@]}" ]]; then record="unknown"$'\n'; fi
+    printf '%s' "$record" >"$STATE"
+fi
 
+echo "[1/5] Disabling animations, event sounds, hot corners..."
 echo "[2/5] Flat mouse accel, faster keyboard repeat..."
-gsettings set org.gnome.desktop.peripherals.mouse accel-profile 'flat'
-gsettings set org.gnome.desktop.peripherals.keyboard delay 250
-gsettings set org.gnome.desktop.peripherals.keyboard repeat-interval 20
+for s in "${SETTINGS[@]}"; do
+    read -r schema key value <<<"$s"
+    gsettings set "$schema" "$key" "$value"
+done
 echo "  done."
 
 echo "[3/5] Disabling non-essential GNOME extensions..."
-ALL_EXTENSIONS=$(gnome-extensions list 2>/dev/null)
+ENABLED_EXTENSIONS=$(gnome-extensions list --enabled 2>/dev/null) || warn "GNOME Shell does not answer, extensions left as they are"
 
 is_kept() {
     local ext="$1"
@@ -84,11 +126,15 @@ is_kept() {
     return 1
 }
 
+# record_extension disabled|enabled NAME
+record_extension() { grep -qxF "$1 $2" "$STATE" || echo "$1 $2" >>"$STATE"; }
+
 disabled_count=0
 while IFS= read -r ext; do
     [[ -z "$ext" ]] && continue
     if ! is_kept "$ext"; then
         if gnome-extensions disable "$ext" 2>/dev/null; then
+            record_extension disabled "$ext"
             echo "  disabled: $ext"
             # NB: $(( )) assignment, not ((var++)) -- the latter returns exit 1
             # when the pre-increment value is 0 and trips `set -e`.
@@ -97,12 +143,16 @@ while IFS= read -r ext; do
     else
         echo "  kept:     $ext"
     fi
-done <<< "$ALL_EXTENSIONS"
+done <<< "$ENABLED_EXTENSIONS"
 echo "  $disabled_count extensions disabled."
 
 echo "[4/5] Ensuring kept extensions are enabled..."
 for ext in "${KEEP_EXTENSIONS[@]}"; do
-    gnome-extensions enable "$ext" 2>/dev/null && echo "  enabled: $ext" || true
+    grep -qxF "$ext" <<<"$ENABLED_EXTENSIONS" && continue
+    if gnome-extensions enable "$ext" 2>/dev/null; then
+        echo "  enabled: $ext"
+        record_extension enabled "$ext"
+    fi
 done
 
 echo "[5/5] Keeping the desktop out of swap and first in line for the CPU..."
@@ -116,4 +166,4 @@ echo "=== GNOME optimization complete ==="
 echo "Note: some changes take full effect after GNOME Shell reload (log out/in)."
 echo ""
 echo "Enabled extensions:"
-gnome-extensions list --enabled 2>/dev/null | sed 's/^/  /'
+{ gnome-extensions list --enabled 2>/dev/null || true; } | sed 's/^/  /'

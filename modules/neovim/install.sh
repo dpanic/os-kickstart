@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2088  # "~" in messages is meant for the reader
 set -euo pipefail
 
 # Install Neovim + LazyVim starter config + dependencies
@@ -9,7 +10,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$REPO_DIR/lib.sh"
 
-NVIM_INSTALL_DIR="/opt/nvim-linux-x86_64"
+case "$(machine_arch)" in
+    arm64) NVIM_BUILD=nvim-linux-arm64 LAZYGIT_BUILD=linux_arm64 ;;
+    *)     NVIM_BUILD=nvim-linux-x86_64 LAZYGIT_BUILD=linux_x86_64 ;;
+esac
+NVIM_INSTALL_DIR="/opt/$NVIM_BUILD"
+NVIM_CONFIG="$HOME/.config/nvim"
+NVIM_MIN=0.11.2  # what LazyVim asks for
+
+is_lazyvim() { [[ -f "$NVIM_CONFIG/lazyvim.json" ]] || grep -qs 'LazyVim/LazyVim' "$NVIM_CONFIG/lua/config/lazy.lua"; }
+nvim_version() { nvim --version 2>/dev/null | awk 'NR == 1 { sub(/^v/, "", $2); print $2 }'; }
+nvim_new_enough() {
+    [[ "$(printf '%s\n' "$NVIM_MIN" "$(nvim_version)" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" == "$NVIM_MIN" ]]
+}
 
 parse_update_flag "$@"
 
@@ -19,49 +32,41 @@ echo "=== Neovim + LazyVim $TITLE ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
-    # neovim
-    if command -v nvim &>/dev/null; then
-        remove "removing neovim"
-        if is_macos; then
-            brew uninstall neovim 2>/dev/null || true
-        elif is_linux; then
+    if is_macos; then
+        remove "removing neovim and lazygit"
+        brew_remove neovim
+        brew_remove lazygit
+    else
+        if [[ "$(readlink /usr/local/bin/nvim 2>/dev/null)" == /opt/nvim-linux-* || -d "$NVIM_INSTALL_DIR" ]]; then
+            remove "removing neovim"
             sudo rm -rf "$NVIM_INSTALL_DIR" /usr/local/bin/nvim
+        else
+            skip "no neovim installed by kickstart"
         fi
-    else
-        skip "neovim not installed"
-    fi
-
-    # lazygit
-    if command -v lazygit &>/dev/null; then
-        remove "removing lazygit"
-        if is_macos; then
-            brew uninstall lazygit 2>/dev/null || true
-        elif is_linux; then
+        hash -r
+        if command -v nvim &>/dev/null; then echo "  $(command -v nvim) was not installed by kickstart, left as it is"; fi
+        if [[ -f /usr/local/bin/lazygit ]]; then
+            remove "removing lazygit"
             sudo rm -f /usr/local/bin/lazygit
+        else
+            skip "no lazygit installed by kickstart"
         fi
-    else
-        skip "lazygit not installed"
     fi
+    echo "  note: ripgrep and fd stay, other tools use them"
 
-    # ripgrep + fd
-    if is_linux; then
-        command -v rg &>/dev/null && { remove "removing ripgrep"; sudo apt-get remove -y ripgrep 2>/dev/null || true; }
-        (command -v fdfind &>/dev/null || command -v fd &>/dev/null) && { remove "removing fd-find"; sudo apt-get remove -y fd-find 2>/dev/null || true; }
-    elif is_macos; then
-        command -v rg &>/dev/null && { remove "removing ripgrep"; brew uninstall ripgrep 2>/dev/null || true; }
-        command -v fd &>/dev/null && { remove "removing fd"; brew uninstall fd 2>/dev/null || true; }
-    fi
-
-    # nvim config
-    if [[ -d "$HOME/.config/nvim" ]]; then
-        remove "removing ~/.config/nvim"
-        rm -rf "$HOME/.config/nvim"
-    fi
-
-    # nvim data
-    if [[ -d "$HOME/.local/share/nvim" ]]; then
-        remove "removing ~/.local/share/nvim"
-        rm -rf "$HOME/.local/share/nvim"
+    if is_lazyvim; then
+        move_aside "$NVIM_CONFIG"
+        move_aside "$HOME/.local/share/nvim"
+        # Install moved the earlier config to nvim.bak.<seconds>; the names sort by time.
+        for old in "$NVIM_CONFIG".bak.[0-9]*; do
+            if [[ -d "$old" ]]; then EARLIER="$old"; fi
+        done
+        if [[ -n "${EARLIER:-}" ]]; then
+            mv "$EARLIER" "$NVIM_CONFIG"
+            remove "~/.config/nvim: your earlier config is back"
+        fi
+    elif [[ -d "$NVIM_CONFIG" ]]; then
+        skip "~/.config/nvim is not LazyVim, left as it is"
     fi
 
     echo ""
@@ -69,40 +74,53 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
-# [1/4] Neovim via Homebrew (macOS) or GitHub release tarball (Linux x86_64)
+if is_linux; then need_arch "Neovim" amd64 arm64; fi
+ensure_cmd curl git
+github_https
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# [1/4] Neovim via Homebrew (macOS) or GitHub release tarball (Linux)
 echo "[1/4] neovim..."
 install_nvim_linux() {
     local label="$1"
     $label "downloading latest neovim from GitHub releases"
-    TMP_DIR=$(mktemp -d /tmp/nvim-XXXXXX)
-    NVIM_URL="https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz"
+    NVIM_URL="https://github.com/neovim/neovim/releases/latest/download/$NVIM_BUILD.tar.gz"
     echo "  downloading: $NVIM_URL"
-    curl -fsSL "$NVIM_URL" | tar -xz -C "$TMP_DIR"
+    curl -fsSL -o "$TMP_DIR/nvim.tar.gz" "$NVIM_URL"
+    tar -xzf "$TMP_DIR/nvim.tar.gz" -C "$TMP_DIR"
+    if ! "$TMP_DIR/$NVIM_BUILD/bin/nvim" --version >/dev/null; then
+        error "the downloaded neovim does not run on this machine. Nothing was changed."
+        exit 1
+    fi
     sudo rm -rf "$NVIM_INSTALL_DIR"
-    sudo mv "$TMP_DIR/nvim-linux-x86_64" "$NVIM_INSTALL_DIR"
+    sudo cp -r "$TMP_DIR/$NVIM_BUILD" "$NVIM_INSTALL_DIR"
     sudo ln -sf "$NVIM_INSTALL_DIR/bin/nvim" /usr/local/bin/nvim
-    rm -rf "$TMP_DIR"
-    echo "  installed: $(nvim --version | head -1)"
+    hash -r
+    echo "  installed: nvim $(nvim_version)"
 }
 
-if command -v nvim &>/dev/null && nvim --version &>/dev/null; then
-    if [[ "$UPDATE" == true ]]; then
-        if is_macos; then
-            update "updating neovim via brew"
-            brew upgrade neovim 2>/dev/null || skip "neovim already at latest"
-        elif is_linux; then
-            install_nvim_linux update
-        fi
+install_nvim() {
+    if is_linux; then
+        install_nvim_linux "$1"
+    elif brew list neovim &>/dev/null; then
+        pkg_upgrade neovim
     else
-        skip "nvim $(nvim --version | head -1) already installed"
-    fi
-else
-    if is_macos; then
         pkg_install neovim
-    elif is_linux; then
-        install_nvim_linux install
     fi
+}
+
+if ! command -v nvim &>/dev/null; then
+    install_nvim install
+elif [[ "$UPDATE" == true ]]; then
+    install_nvim update
+elif ! nvim_new_enough; then
+    echo "  nvim $(nvim_version) is too old for LazyVim, which needs $NVIM_MIN"
+    install_nvim install
+else
+    skip "nvim $(nvim_version) already installed"
 fi
+nvim_new_enough || warn "$(command -v nvim) is still $(nvim_version) and comes first on your PATH; LazyVim needs $NVIM_MIN"
 
 # [2/4] ripgrep + fd (brew: fd; apt: fd-find)
 echo "[2/4] ripgrep + fd-find..."
@@ -133,29 +151,24 @@ echo "[3/4] lazygit..."
 install_lazygit_linux() {
     local label="$1"
     $label "downloading latest lazygit from GitHub"
-    LAZYGIT_VERSION=$(curl -fsSI https://github.com/jesseduffield/lazygit/releases/latest 2>/dev/null \
-        | grep -i '^location:' | sed 's|.*/v||' | tr -d '\r\n')
-
-    if [[ -z "$LAZYGIT_VERSION" ]]; then
-        echo "  ERROR: could not determine latest lazygit version"
-        exit 1
-    fi
-
-    TMP_DIR=$(mktemp -d /tmp/lazygit-XXXXXX)
-    LAZYGIT_URL="https://github.com/jesseduffield/lazygit/releases/download/v${LAZYGIT_VERSION}/lazygit_${LAZYGIT_VERSION}_Linux_x86_64.tar.gz"
-    echo "  downloading: $LAZYGIT_URL"
-    curl -fsSL "$LAZYGIT_URL" | tar -xz -C "$TMP_DIR"
-    sudo mv "$TMP_DIR/lazygit" /usr/local/bin/lazygit
-    sudo chmod +x /usr/local/bin/lazygit
-    rm -rf "$TMP_DIR"
-    echo "  installed: lazygit $LAZYGIT_VERSION"
+    local tag file
+    tag="$(github_latest jesseduffield/lazygit)"
+    file="lazygit_${tag#v}_$LAZYGIT_BUILD.tar.gz"
+    LAZYGIT_URL="https://github.com/jesseduffield/lazygit/releases/download/$tag"
+    echo "  downloading: $LAZYGIT_URL/$file"
+    curl -fsSL -o "$TMP_DIR/$file" "$LAZYGIT_URL/$file"
+    curl -fsSL -o "$TMP_DIR/lazygit.sums" "$LAZYGIT_URL/checksums.txt"
+    check_sha256 "$TMP_DIR/$file" "$(awk -v f="$file" '$2 == f { print $1 }' "$TMP_DIR/lazygit.sums")"
+    tar -xzf "$TMP_DIR/$file" -C "$TMP_DIR" lazygit
+    sudo install -m 755 "$TMP_DIR/lazygit" /usr/local/bin/lazygit
+    echo "  installed: lazygit $tag"
 }
 
 if command -v lazygit &>/dev/null; then
     if [[ "$UPDATE" == true ]]; then
         if is_macos; then
             update "updating lazygit via brew"
-            brew upgrade lazygit 2>/dev/null || skip "lazygit already at latest"
+            pkg_upgrade lazygit
         elif is_linux; then
             install_lazygit_linux update
         fi
@@ -172,21 +185,20 @@ fi
 
 # [4/4] LazyVim starter config
 echo "[4/4] LazyVim config..."
-NVIM_CONFIG="$HOME/.config/nvim"
-if [[ -d "$NVIM_CONFIG" ]]; then
-    if [[ -f "$NVIM_CONFIG/lazyvim.json" ]] || [[ -f "$NVIM_CONFIG/lazy-lock.json" ]]; then
-        skip "LazyVim config already present at ~/.config/nvim/"
-    else
-        BACKUP="${NVIM_CONFIG}.bak.$(date +%s)"
-        install "backing up existing nvim config to $BACKUP"
-        mv "$NVIM_CONFIG" "$BACKUP"
-        git clone --depth=1 https://github.com/LazyVim/starter "$NVIM_CONFIG"
-        rm -rf "$NVIM_CONFIG/.git"
-    fi
+if is_lazyvim || [[ -f "$NVIM_CONFIG/lazy-lock.json" ]]; then
+    skip "LazyVim config already present at ~/.config/nvim/"
 else
     install "cloning LazyVim starter to ~/.config/nvim/"
-    git clone --depth=1 https://github.com/LazyVim/starter "$NVIM_CONFIG"
-    rm -rf "$NVIM_CONFIG/.git"
+    # First the clone: when it fails, the present config is still in its place.
+    git clone -q --depth=1 https://github.com/LazyVim/starter "$TMP_DIR/starter"
+    rm -rf "$TMP_DIR/starter/.git"
+    if [[ -d "$NVIM_CONFIG" ]]; then
+        BACKUP="${NVIM_CONFIG}.bak.$(date +%s)"
+        mv "$NVIM_CONFIG" "$BACKUP"
+        echo "  your earlier config: $BACKUP"
+    fi
+    mkdir -p "$(dirname "$NVIM_CONFIG")"
+    cp -r "$TMP_DIR/starter" "$NVIM_CONFIG"
 fi
 
 echo ""

@@ -14,21 +14,21 @@ DISABLE_MAGIC_FUNCTIONS=true
 # Let starship/tmux handle the terminal title
 DISABLE_AUTO_TITLE="true"
 
-# Plugins: git and fzf are built-in oh-my-zsh plugins,
-# zsh-autosuggestions and zsh-syntax-highlighting are git-cloned custom plugins
-plugins=(
-	fzf
-	git
-	zsh-autosuggestions
-	zsh-syntax-highlighting
-)
+# git and fzf are built-in oh-my-zsh plugins, the other two are cloned.
+# Only what is installed is listed, or every new shell would complain.
+plugins=(git)
+if [ -d "$HOME/.fzf" ] || command -v fzf >/dev/null; then plugins+=(fzf); fi
+for p in zsh-autosuggestions zsh-syntax-highlighting; do
+  if [ -d "${ZSH_CUSTOM:-$ZSH/custom}/plugins/$p" ]; then plugins+=("$p"); fi
+done
+unset p
 
-source $ZSH/oh-my-zsh.sh
+if [ -f "$ZSH/oh-my-zsh.sh" ]; then source "$ZSH/oh-my-zsh.sh"; fi
 
 # --- Shell integrations ---
 
-eval "$(starship init zsh)"
-eval "$(direnv hook zsh)"
+if command -v starship >/dev/null; then eval "$(starship init zsh)"; fi
+if command -v direnv >/dev/null; then eval "$(direnv hook zsh)"; fi
 
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 
@@ -40,6 +40,10 @@ if [ -s "$HOME/.nvm/nvm.sh" ]; then
 fi
 
 # fnm (Fast Node Manager)
+for d in "$HOME/.fnm" "${XDG_DATA_HOME:-$HOME/.local/share}/fnm"; do
+  if [ -x "$d/fnm" ]; then export PATH="$d:$PATH"; fi
+done
+unset d
 if command -v fnm &>/dev/null; then
   eval "$(fnm env --use-on-cd --shell zsh)"
 fi

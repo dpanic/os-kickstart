@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2088  # "~" in messages is meant for the reader
 set -euo pipefail
 
 # Install Yazi terminal file manager (brew on macOS, GitHub binary on Linux)
@@ -11,22 +12,44 @@ source "$REPO_DIR/lib.sh"
 
 parse_update_flag "$@"
 
+wrapper() {
+    cat <<'WRAPPER'
+#!/bin/bash
+# Yazi wrapper: cd into the directory yazi was in when it exited
+# Usage: source this file, then use `ya` instead of `yazi`
+# Or add to .zshrc/.bashrc:  function ya() { ... }
+
+function ya() {
+    local tmp
+    tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
+    yazi "$@" --cwd-file="$tmp"
+    if cwd="$(cat -- "$tmp")" && [[ -n "$cwd" ]] && [[ "$cwd" != "$PWD" ]]; then
+        builtin cd -- "$cwd"
+    fi
+    rm -f -- "$tmp"
+}
+WRAPPER
+}
+
 TITLE="Install"
 [[ "$UNINSTALL" == true ]] && TITLE="Uninstall"
 echo "=== Yazi Terminal File Manager ($TITLE) ==="
 echo ""
 
 if [[ "$UNINSTALL" == true ]]; then
-    if command -v yazi &>/dev/null; then
+    if is_macos; then
+        remove "removing yazi"
+        brew_remove yazi
+    elif [[ -f /usr/local/bin/yazi ]]; then
         remove "removing yazi binary"
         sudo rm -f /usr/local/bin/yazi /usr/local/bin/ya
-        if is_macos; then brew uninstall yazi 2>/dev/null || true; fi
     else
-        skip "yazi not installed"
+        skip "no yazi installed by kickstart"
     fi
     if [[ -d "$HOME/.config/yazi" ]]; then
-        remove "removing ~/.config/yazi"
-        rm -rf "$HOME/.config/yazi"
+        if cmp -s <(wrapper) "$HOME/.config/yazi/ya.sh"; then rm -f "$HOME/.config/yazi/ya.sh"; fi
+        # Whatever else is in there is the user's.
+        rmdir "$HOME/.config/yazi" 2>/dev/null || move_aside "$HOME/.config/yazi"
     fi
     echo ""
     echo "=== Yazi uninstall complete ==="
@@ -34,17 +57,25 @@ if [[ "$UNINSTALL" == true ]]; then
 fi
 
 install_yazi_from_zip() {
-    local label="$1"
+    local label="$1" build
+    need_arch "Yazi" amd64 arm64
+    build=yazi-x86_64-unknown-linux-gnu
+    if [[ "$(machine_arch)" == arm64 ]]; then build=yazi-aarch64-unknown-linux-gnu; fi
+    ensure_cmd curl unzip
     $label "downloading latest yazi binary from GitHub"
-    local ZIP_URL="https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-unknown-linux-gnu.zip"
+    local ZIP_URL="https://github.com/sxyazi/yazi/releases/latest/download/$build.zip"
 
     TMP_DIR=$(mktemp -d /tmp/yazi-XXXXXX)
     echo "  downloading: $ZIP_URL"
     curl -fsSL -o "$TMP_DIR/yazi.zip" "$ZIP_URL"
     unzip -q "$TMP_DIR/yazi.zip" -d "$TMP_DIR"
 
-    sudo install -m 755 "$TMP_DIR"/yazi-*/yazi /usr/local/bin/yazi
-    sudo install -m 755 "$TMP_DIR"/yazi-*/ya   /usr/local/bin/ya
+    if ! "$TMP_DIR/$build/yazi" --version >/dev/null; then
+        error "the downloaded yazi does not run on this machine. Nothing was changed."
+        exit 1
+    fi
+    sudo install -m 755 "$TMP_DIR/$build/yazi" /usr/local/bin/yazi
+    sudo install -m 755 "$TMP_DIR/$build/ya"   /usr/local/bin/ya
 
     rm -rf "$TMP_DIR"
     echo "  installed: $(yazi --version 2>/dev/null || echo 'yazi')"
@@ -56,7 +87,7 @@ if command -v yazi &>/dev/null; then
     if [[ "$UPDATE" == true ]]; then
         if is_macos; then
             update "updating yazi via brew"
-            brew upgrade yazi 2>/dev/null || skip "yazi already at latest"
+            pkg_upgrade yazi
         elif is_linux; then
             install_yazi_from_zip update
         fi
@@ -88,22 +119,7 @@ if [[ -f "$WRAPPER_FILE" ]]; then
     skip "ya.sh wrapper already exists"
 else
     install "creating ya.sh cd-on-exit wrapper"
-    cat > "$WRAPPER_FILE" << 'WRAPPER'
-#!/bin/bash
-# Yazi wrapper: cd into the directory yazi was in when it exited
-# Usage: source this file, then use `ya` instead of `yazi`
-# Or add to .zshrc/.bashrc:  function ya() { ... }
-
-function ya() {
-    local tmp
-    tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
-    yazi "$@" --cwd-file="$tmp"
-    if cwd="$(cat -- "$tmp")" && [[ -n "$cwd" ]] && [[ "$cwd" != "$PWD" ]]; then
-        builtin cd -- "$cwd"
-    fi
-    rm -f -- "$tmp"
-}
-WRAPPER
+    wrapper >"$WRAPPER_FILE"
     echo ""
     echo "  Add to your .zshrc to enable cd-on-exit:"
     echo "    source ~/.config/yazi/ya.sh"

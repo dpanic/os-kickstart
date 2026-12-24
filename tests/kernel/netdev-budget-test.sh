@@ -2,8 +2,8 @@
 # Table-driven tests for the kickstart_netdev_* functions in autotune.sh.
 set -uo pipefail
 
-SRC="$(dirname "${BASH_SOURCE[0]}")/autotune.sh"
-# shellcheck source=autotune.sh
+SRC="$(dirname "${BASH_SOURCE[0]}")/../../modules/kernel/autotune.sh"
+# shellcheck source=../../modules/kernel/autotune.sh
 source "$SRC"
 [[ $(type -t kickstart_netdev_usecs) == function ]] || {
     echo "cannot load kickstart_netdev_usecs from $SRC"
@@ -47,6 +47,21 @@ echo "TEST 4 -- the fallback is safe: it can only ever ask for the kernel's own 
 # guess would install a real multi-millisecond non-preemptible window.
 check 2000 "$(kickstart_netdev_usecs "$(KICKSTART_BOOT=$tmp/none KICKSTART_PROC=$tmp/none kickstart_netdev_hz)")" \
     "fallback yields the minimum, not a longer window"
+
+echo "TEST 5 -- a card without ring settings does not stop the ones after it"
+got=$(
+    set -euo pipefail
+    ip() { printf '1: lo: <UP>\n2: wlan0: <UP>\n3: wg0@NONE: <UP>\n4: eth1: <UP>\n'; }
+    ethtool() {
+        [[ "$2" == eth1 ]] || return 95
+        [[ "$1" == -G ]] && { echo "SET $*"; return; }
+        printf 'Ring parameters for eth1:\nPre-set maximums:\nRX:\t4096\nRX Mini:\tn/a\nTX:\t4096\nCurrent hardware settings:\nRX:\t256\nTX:\t256\n'
+    }
+    kickstart_ring_buffers
+)
+check 0 "$?" "the run ends well"
+check 1 "$(grep -c 'SET -G eth1 rx 4096 tx 4096' <<<"$got")" "eth1 tuned after wlan0 and wg0"
+check 1 "$(grep -c 'wlan0 has no ring buffer settings' <<<"$got")" "wlan0 named as skipped"
 
 echo
 [[ $fail -eq 0 ]] && echo "PASS" || echo "FAIL"
