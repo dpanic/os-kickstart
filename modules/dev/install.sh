@@ -107,11 +107,17 @@ install_linux() {
         put_file "$WORK/$CMD.sources" "$SOURCE" 644
     fi
     # Without this the package writes a source and a key too, and deletes them later, whoever made them.
-    if [[ -n "$QUESTION" ]]; then echo "$PACKAGE $QUESTION boolean false" | as_root debconf-set-selections; fi
+    if [[ -n "$QUESTION" ]]; then
+        record setting "$QUESTION" unanswered
+        echo "$PACKAGE $QUESTION boolean false" | as_root debconf-set-selections
+    fi
     install "installing $NAME"
     apt_install "${PACKAGES[@]}"
     echo "  installed: $NAME $(dpkg-query -W -f='${Version}' "$PACKAGE")"
 }
+
+# The answer goes after the package, see below.
+undo_setting() { ANSWERED=true; }
 
 TITLE="Setup"
 [[ "$UNINSTALL" == true ]] && TITLE="Uninstall"
@@ -129,12 +135,13 @@ if [[ "$UNINSTALL" == true ]]; then
             skip "$NAME was not installed by kickstart, left as it is"
             continue
         fi
-        OURS=false
-        if recorded package apt "$PACKAGE"; then OURS=true; fi
+        ANSWERED=false
         undo_recorded
-        # The answer from above, or a later install by hand would get no apt source.
-        if [[ "$OURS" == true && -n "$QUESTION" ]] && ! apt_installed "$PACKAGE"; then
+        # With the answer from above a later install by hand would get no apt source. The package
+        # takes it along when it is purged; after a failed install there is no package to do so.
+        if [[ "$ANSWERED" == true ]] && ! apt_installed "$PACKAGE"; then
             as_root dpkg --purge "$PACKAGE" || warn "the settings of the package $PACKAGE are left"
+            echo PURGE | as_root debconf-communicate -fnoninteractive "$PACKAGE" >/dev/null || warn "the answer to $QUESTION is left"
         fi
     done
 

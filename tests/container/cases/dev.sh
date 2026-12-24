@@ -15,7 +15,9 @@ rm /usr/local/bin/curl; snapshot after; same before after
 echo "--- the right key, but packages signed by another one"
 sed 's/^\( *KEY\)=[0-9A-F]*$/\1=DBA36B5181D0C816F630E889D980A17457F6FB06/; s|^\( *KEY_URL\)=.*|\1=https://updates.signal.org/desktop/apt/keys.asc|' /src/modules/$D >/tmp/modules/$D
 ko module $D claude-code; ! command -v claude || fail "installed without a good signature"
-ok module $D claude-code --uninstall; snapshot after; same before after; cp /src/modules/$D /tmp/modules/$D
+ko module $D vscode; [[ -n "$(debconf-show code)" ]] || fail "no answer was given, so this proves nothing"
+ok module $D claude-code vscode --uninstall; snapshot after; same before after
+[[ -z "$(debconf-show code)" ]] || fail "an answer to a package that was never installed is left"; cp /src/modules/$D /tmp/modules/$D
 
 echo "--- all four, next to Chrome; one goes and the others stay"
 ok module $D; ok module browsers/install.sh chrome; ok module $D cursor --uninstall; hash -r
