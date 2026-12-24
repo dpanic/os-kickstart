@@ -49,7 +49,8 @@ install_peazip_deb() {
     # which is not part of a default Ubuntu 24.04+/26.04 install -- without it
     # the package installs but the binary fails to launch. Pull the GTK2 runtime
     # explicitly.
-    if ! ldconfig -p | grep -q 'libgtk-x11-2.0.so.0'; then
+    # Not "| grep -q": it stops reading at the match, and pipefail then takes ldconfig for failed.
+    if [[ "$(ldconfig -p)" != *libgtk-x11-2.0.so.0* ]]; then
         echo "  installing GTK2 runtime for peazip..."
         apt_install libgtk2.0-0t64 || warn "the GTK2 runtime could not be installed; PeaZip will not start without it"
     fi
