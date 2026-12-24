@@ -494,7 +494,11 @@ if want "fzf"; then
     }
 
     # A run that was cut short leaves a folder without the program, or without ~/.fzf.zsh.
-    fzf_complete() { [[ -x "$HOME/.fzf/bin/fzf" ]] && { [[ -f "$HOME/.fzf.zsh" ]] || ! recorded dir "$HOME/.fzf"; }; }
+    # fzf writes that file only when zsh is there; the line in ~/.zshrc comes last on every machine.
+    fzf_complete() {
+        [[ -x "$HOME/.fzf/bin/fzf" ]] || return 1
+        [[ -f "$HOME/.fzf.zsh" ]] || ! recorded dir "$HOME/.fzf" || grep -qs 'fzf\.zsh' "$HOME/.zshrc"
+    }
 
     if [[ "$UPDATE" == true && -d "$HOME/.fzf" ]]; then
         update "updating fzf"

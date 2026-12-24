@@ -45,6 +45,7 @@ all_in() {
     local i
     for i in "$@"; do echo "  $i"; ok item "$i"; done
     hash -r; for i in zsh starship direnv byobu git-lfs ncdu google-chrome brave-browser signal-desktop yazi docker nvim lazygit peazip; do command -v $i >/dev/null || fail "no $i"; done
+    ok as_dev "zsh -ic 'command -v fzf; bindkey \"^R\"'"; has .fzf/bin/fzf; has fzf-history-widget
     snapshot once; for i in "$@"; do ok item "$i"; lacks "[INSTALL]"; done; snapshot twice; same once twice '\.git/|share/kickstart/'
 }
 none_left() {
