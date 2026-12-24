@@ -49,7 +49,8 @@ type Params struct {
 	TmpDir   string
 	Script   string // relative to modules/, e.g. "shell/install.sh"
 	Args     []string
-	Env      map[string]string // extra env vars; they reach a script of root too
+	Env      map[string]string // extra env vars; they reach a script of root too, and sudo's log
+	Stdin    string            // what the script can read; nothing when empty
 	OnLine   func(string)      // called per line (ANSI-stripped), may be nil
 	LogDir   string            // if set, writes a log file here
 	LogName  string            // what the log file is called after its time
@@ -63,7 +64,7 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	args := []string{"bash", filepath.Join(p.TmpDir, "modules", p.Script)}
 	if p.Sudo {
 		// -n: a script in the background can never answer a password prompt.
-		// sudo drops the environment but for the names it is given; values never go on a command line.
+		// sudo drops the environment but for the names it is given.
 		names := strings.Join(slices.Sorted(maps.Keys(p.Env)), ",")
 		args = append([]string{"sudo", "-n", "--preserve-env=" + names}, args...)
 	}
@@ -75,6 +76,10 @@ func Run(ctx context.Context, p Params) (Result, error) {
 	cmd.Env = os.Environ()
 	for k, v := range p.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+
+	if p.Stdin != "" {
+		cmd.Stdin = strings.NewReader(p.Stdin)
 	}
 
 	var output strings.Builder

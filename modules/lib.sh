@@ -848,6 +848,9 @@ checkout_tag() {
 }
 
 # ── Webhook: whoever has the address can post to the channel, so it is never printed ──────────
+# The program sends it on stdin: sudo writes the variables it passes on into the system log.
+if [[ "${KICKSTART_WEBHOOK:-}" == - ]]; then IFS= read -r KICKSTART_WEBHOOK || true; fi
+
 # read_webhook STORED [ADDRESS]: from the program, by hand as an argument, or from the last setup.
 read_webhook() {
     WEBHOOK_URL="${KICKSTART_WEBHOOK:-${2:-}}"

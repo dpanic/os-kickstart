@@ -148,7 +148,7 @@ func TestDo_Events(t *testing.T) {
 	}
 }
 
-const printEnv = `(env | grep ^KICKSTART_ | sort | tr '\n' ' ') >$M/$KICKSTART_ID; echo "$*" >$M/$KICKSTART_ID.args`
+const printEnv = `(env | grep ^KICKSTART_ | sort | tr '\n' ' ') >$M/$KICKSTART_ID; echo "$*" >$M/$KICKSTART_ID.args; cat >$M/$KICKSTART_ID.stdin`
 
 func TestDo_EveryScriptGetsOnlyItsOwnInputs(t *testing.T) {
 	m := newMachine(t)
@@ -174,7 +174,10 @@ func TestDo_EveryScriptGetsOnlyItsOwnInputs(t *testing.T) {
 	r := m.plan(scripts, Install, in, items...)
 	report := m.do(r)
 	check("git", env("git", m.state.User, "Ana", "a@b.c", ""))
-	check("usb", env("usb", "/root-state", "", "", in.Webhook))
+	// sudo writes the values of the variables that it passes on into the system log.
+	check("usb", env("usb", "/root-state", "", "", "-"))
+	check("usb.stdin", in.Webhook)
+	check("git.stdin", "")
 	check("plain", env("plain", m.state.User, "", "", ""))
 	check("sudo", "-n --preserve-env=KICKSTART_ID,KICKSTART_STATE_DIR,KICKSTART_USER_EMAIL,KICKSTART_USER_NAME,KICKSTART_WEBHOOK bash "+
 		filepath.Join(r.tmpDir, "modules/usb/run.sh"))
@@ -188,6 +191,7 @@ func TestDo_EveryScriptGetsOnlyItsOwnInputs(t *testing.T) {
 
 	m.do(m.plan(scripts, Uninstall, in, items...))
 	check("usb", env("usb", "/root-state", "", "", ""))
+	check("usb.stdin", "")
 	check("usb.args", "--uninstall")
 	check("git", env("git", m.state.User, "", "", ""))
 }
@@ -341,5 +345,23 @@ func TestAliveScriptKeepsItsFiles(t *testing.T) {
 	r.Report(&report)
 	if !strings.Contains(report.String(), "may still run. Its files stay in "+r.tmpDir) {
 		t.Errorf("report:\n%s", report.String())
+	}
+}
+
+func TestAsksSudo_UninstallTakesBackPackages(t *testing.T) {
+	m := newMachine(t)
+	fnm := modules.Module{ID: "shell-fnm", OS: "all", SudoUnlessFound: []string{"unzip"}}
+	cfg := Config{State: m.state}
+	items := filepath.Join(m.state.User, "items")
+	if err := os.MkdirAll(items, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for record, want := range map[string]bool{"file\t/home/a/.bashrc\t-\n": false, "file\t/x\t-\npackage\tapt\tunzip\n": true} {
+		if err := os.WriteFile(filepath.Join(items, fnm.ID), []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.AsksSudo(fnm, Uninstall); got != want {
+			t.Errorf("with the record %q: %v", record, got)
+		}
 	}
 }
