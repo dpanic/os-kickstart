@@ -7,8 +7,9 @@ set -euo pipefail
 # Safe to re-run -- idempotent
 #
 # Usage:
-#   ./optimize.sh                           # apply all optimizations
+#   ./optimize.sh                           # apply all optimizations, IPv6 stays on
 #   ./optimize.sh sysctl limits scheduler cpufreq   # apply only listed components
+#   ./optimize.sh ipv6                      # turn IPv6 off
 #
 # Requires: sudo (all files are system-level)
 
@@ -17,11 +18,13 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$REPO_DIR/lib.sh"
 
-ALL_COMPONENTS=(sysctl limits scheduler autotune cpufreq)
+ALL_COMPONENTS=(sysctl ipv6 limits scheduler autotune cpufreq)
 parse_update_flag "$@"
 COMPONENTS=("${_CLEAN_ARGS[@]}")
 if [[ ${#COMPONENTS[@]} -eq 0 ]]; then
     COMPONENTS=("${ALL_COMPONENTS[@]}")
+    # IPv6 goes off only when somebody asks for it by name.
+    [[ "$UNINSTALL" == true ]] || COMPONENTS=(sysctl limits scheduler autotune cpufreq)
 fi
 
 want() {
@@ -228,6 +231,17 @@ if [[ "$UNINSTALL" == true ]]; then
         if [[ "$IPV6_WAS_HERE" == true && ! -f "$IPV6_CONF" ]]; then ipv6_on_now; fi
     fi
 
+    if want "ipv6"; then
+        echo "[REVERT] IPv6..."
+        if [[ -f "$IPV6_CONF" ]]; then
+            sudo rm -f "$IPV6_CONF"
+            remove "$IPV6_CONF removed"
+            ipv6_on_now
+        else
+            skip "kickstart has not turned IPv6 off here"
+        fi
+    fi
+
     echo ""
     echo "=== Kernel optimization revert complete ==="
     echo "  A reboot is recommended to fully apply reverted settings."
@@ -242,9 +256,16 @@ if want "sysctl"; then
     # /run/sysctl.d, /usr/lib/sysctl.d and /usr/local/lib/sysctl.d, and Ubuntu 26.04
     # dropped the /etc/sysctl.d/99-sysctl.conf symlink that used to bridge the two.
     # Everything written there applied once via `sysctl -p` and was gone after a reboot.
+    HAD_NO_IPV6=false
+    if grep -q '^net.ipv6.conf.all.disable_ipv6' "$SYSCTL_CONF" 2>/dev/null; then HAD_NO_IPV6=true; fi
     sudo install -m 644 "$SCRIPT_DIR/90-kickstart.conf" "$SYSCTL_CONF"
 
     restore_sysctl_conf
+    if [[ "$HAD_NO_IPV6" == true && ! -f "$IPV6_CONF" ]] && ! want "ipv6"; then
+        warn "earlier releases turned IPv6 off here without saying so. It comes back at the next reboot;"
+        echo "    to keep it off, pick \"disable IPv6\" as well"
+    fi
+
     # Some keys are backed by loadable modules that aren't auto-loaded:
     #   tcp_bbr      -> net.ipv4.tcp_congestion_control = bbr
     #   nf_conntrack -> net.netfilter.nf_conntrack_* (also races systemd-sysctl at boot)
@@ -263,6 +284,24 @@ if want "sysctl"; then
         echo "  WARNING: congestion control is '$_cc', expected bbr (tcp_bbr unavailable on this kernel?)"
     fi
     echo "  done: /etc/sysctl.d/90-kickstart.conf (from modules/kernel/90-kickstart.conf)"
+fi
+
+# ── ipv6 ──────────────────────────────────────────────────────────────────────
+if want "ipv6"; then
+    next "IPv6 off"
+
+    read -r CLIENT_ADDR _ <<<"${SSH_CONNECTION:-}"
+    if [[ "$CLIENT_ADDR" == *:* ]]; then
+        error "you are connected over IPv6; this would cut you off. Nothing was changed. Connect over IPv4 first."
+        exit 1
+    fi
+    sudo install -m 644 "$SCRIPT_DIR/91-kickstart-no-ipv6.conf" "$IPV6_CONF"
+    if sudo sysctl -p "$IPV6_CONF" >/dev/null 2>&1; then
+        echo "  IPv6 is off, now and after a reboot. Uninstall this item to turn it on again."
+    else
+        warn "IPv6 could not be turned off right now; it is off after a reboot"
+    fi
+    echo "  done: $IPV6_CONF"
 fi
 
 # ── limits ────────────────────────────────────────────────────────────────────
