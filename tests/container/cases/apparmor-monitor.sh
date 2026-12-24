@@ -9,6 +9,9 @@ monitor() { as_dev "sudo bash /tmp/modules/apparmor/monitor.sh $*" >/tmp/out 2>&
 check=/usr/local/bin/apparmor-monitor.sh
 state=/var/lib/apparmor-monitor
 
+echo "== refusals"
+refuses_without_address apparmor/monitor.sh
+
 echo "== install, update and again, with the stored webhook"
 monitor "$hook" || { cat /tmp/out; fail "install failed"; }
 file_lacks /tmp/out SECRET123
@@ -52,6 +55,9 @@ echo 0 >$state/last-alert
 bash $check
 file_has /tmp/posts "DENIED"
 [[ "$(cat $state/last-check)" != 1 ]] || fail "the period did not move after a sent alert"
+
+address_hidden "$hook"
+takes_address_from_environment apparmor/monitor.sh $state/webhook-url
 
 echo "== uninstall without a webhook"
 monitor --uninstall || { cat /tmp/out; fail "uninstall failed"; }

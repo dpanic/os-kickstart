@@ -23,14 +23,10 @@ SERVICE_PATH="/etc/systemd/system/apparmor-monitor.service"
 TIMER_PATH="/etc/systemd/system/apparmor-monitor.timer"
 CHECK_INTERVAL="15min"
 
-if [[ $EUID -ne 0 ]]; then
-    echo "Error: this script must be run as root (sudo)."
-    exit 1
-fi
+[[ $EUID -eq 0 ]] || refuse "this script must be run as root (sudo). Nothing was changed."
 
 # Parse webhook URL from positional args (--update/--uninstall handled by lib.sh)
 parse_update_flag "$@"
-WEBHOOK_URL="${_CLEAN_ARGS[0]:-}"
 open_record apparmor-monitor
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
@@ -64,17 +60,7 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
-# ── Resolve webhook URL ────────────────────────────────────────────────────
-
-if [[ -z "$WEBHOOK_URL" && -f "$STATE_DIR/webhook-url" ]]; then
-    WEBHOOK_URL="$(cat "$STATE_DIR/webhook-url")"
-fi
-
-if [[ -z "$WEBHOOK_URL" ]]; then
-    echo "Error: webhook URL is required."
-    echo "Usage: sudo $0 <webhook-url>"
-    exit 1
-fi
+read_webhook "$STATE_DIR/webhook-url" "${_CLEAN_ARGS[0]:-}"
 
 # ── Install / Update ───────────────────────────────────────────────────────
 
@@ -86,8 +72,7 @@ echo ""
 echo "[1/5] Creating state directory..."
 if [[ ! -d "$STATE_DIR" ]]; then record_tree "$STATE_DIR"; fi
 mkdir -p "$STATE_DIR"
-command install -m 600 /dev/null "$STATE_DIR/webhook-url"
-echo "$WEBHOOK_URL" > "$STATE_DIR/webhook-url"
+save_webhook "$STATE_DIR/webhook-url"
 
 aa-status --json 2>/dev/null > "$STATE_DIR/baseline.json" || \
     aa-status 2>/dev/null > "$STATE_DIR/baseline.txt" || true
@@ -157,15 +142,7 @@ ACTIVATE_MSG+=$'\n'"| Interval | every ${CHECK_INTERVAL} |"
 ACTIVATE_MSG+=$'\n'"| Alerts | DENIED, ALLOWED, tamper, service down |"
 ACTIVATE_MSG+=$'\n'"| Rate limit | max 1 alert per 5 min |"
 ACTIVATE_JSON=$(printf '%s' "$ACTIVATE_MSG" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed ':a;N;$!ba;s/\n/\\n/g')
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
-  -H 'Content-Type: application/json' \
-  -d "{\"username\":\"AppArmor Monitor\",\"icon_emoji\":\":shield:\",\"text\":\"${ACTIVATE_JSON}\"}") || true
-
-if [[ "$HTTP_CODE" == "200" ]]; then
-    echo "  webhook test: OK (HTTP $HTTP_CODE)"
-else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the monitor is in place, but check the address"
-fi
+test_webhook "{\"username\":\"AppArmor Monitor\",\"icon_emoji\":\":shield:\",\"text\":\"${ACTIVATE_JSON}\"}"
 echo "  done."
 
 echo "[5/5] Running initial check..."

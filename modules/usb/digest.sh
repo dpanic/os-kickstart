@@ -130,7 +130,8 @@ msg+=$'\n'"\`\`\`"
 text=$(json_escape "$msg")
 payload=$(printf '{"username":"USB Monitor","icon_emoji":":bar_chart:","text":"%s"}' "$text")
 
-http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
+# Not as an argument: "ps" shows those to everyone.
+http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST -K <(printf 'url = "%s"\n' "$WEBHOOK_URL") \
     -H 'Content-Type: application/json' \
     -d "$payload" || echo "000")
 

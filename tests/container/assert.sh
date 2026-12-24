@@ -42,6 +42,10 @@ ko() { RC=0; OUT="$("$@" 2>&1)" || RC=$?; [[ $RC -ne 0 ]] || { echo "$OUT"; fail
 # code 3: how the last ko ended.
 code() { [[ "$RC" == "$1" ]] || { echo "$OUT"; fail "exit code $RC, not $1"; }; }
 
+# refused 'text': exit code 3, and the last line that the program shows as the reason has the text.
+reason() { sed 's/\x1b\[[0-9;]*m//g' <<<"$OUT" | grep -E '^  \[(ERROR|SKIP)\]' | tail -n 1; }
+refused() { code 3; [[ "$(reason)" == *"$1"* ]] || { echo "$OUT"; fail "the reason is: $(reason), not: $1"; }; }
+
 # snapshot before: every file under /etc, /usr/local and the home, with mode, owner and checksum,
 # and the installed packages. The settings apt keeps of a removed package are apt's, not a leftover.
 snapshot() {

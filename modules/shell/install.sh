@@ -472,8 +472,17 @@ if want "fzf"; then
     next "fzf"
     open_record shell-fzf
     ensure_cmd git curl
-    # Its installer writes ~/.fzf.zsh, and the binary into ~/.fzf/bin.
+    # The clone and the program are of the same release. fzf's installer downloads the program
+    # without a check, so it is put there first; the installer then only writes ~/.fzf.zsh.
     setup_fzf() {
+        local tag file system=linux
+        tag="$(github_latest junegunn/fzf)"
+        if is_macos; then system=darwin; fi
+        file="fzf-${tag#v}-${system}_$(machine_arch).tar.gz"
+        github_download junegunn/fzf "$tag" "$file" "fzf_${tag#v}_checksums.txt"
+        record_file "$HOME/.fzf.zsh"
+        checkout_tag junegunn/fzf "$tag" "$HOME/.fzf"
+        tar -xzf "$WORK/$file" -C "$HOME/.fzf/bin" fzf
         "$HOME/.fzf/install" --key-bindings --completion --no-update-rc --no-bash --no-fish
         note_written "$HOME/.fzf.zsh"
         grep -qs 'fzf\.zsh' "$HOME/.zshrc" || rc_line "$FZF_LINE" "$HOME/.zshrc"
@@ -482,7 +491,6 @@ if want "fzf"; then
     if [[ -d "$HOME/.fzf" ]]; then
         if [[ "$UPDATE" == true ]]; then
             update "updating fzf"
-            git_update_shallow "$HOME/.fzf"
             setup_fzf
         else
             skip "fzf already installed at ~/.fzf"
@@ -490,8 +498,6 @@ if want "fzf"; then
     else
         install "cloning fzf from git"
         record_tree "$HOME/.fzf"
-        git clone --depth 1 https://github.com/junegunn/fzf.git "$HOME/.fzf"
-        record_file "$HOME/.fzf.zsh"
         setup_fzf
     fi
     close_record
@@ -503,7 +509,7 @@ if want "starship"; then
     open_record shell-starship
     # Kickstart used to run the project's own installer, which puts the same file there.
     install_starship() {
-        local file
+        local file tag
         case "$(uname -s)-$(machine_arch)" in
             Linux-amd64)  file=starship-x86_64-unknown-linux-musl.tar.gz ;;
             Linux-arm64)  file=starship-aarch64-unknown-linux-musl.tar.gz ;;
@@ -512,7 +518,8 @@ if want "starship"; then
             *) need_arch starship amd64 arm64 ;;
         esac
         ensure_cmd curl
-        curl -fsSL -o "$WORK/$file" "https://github.com/starship/starship/releases/latest/download/$file"
+        tag="$(github_latest starship/starship)"
+        github_download starship/starship "$tag" "$file" "$file.sha256"
         tar -xzf "$WORK/$file" -C "$WORK" starship
         put_bin "$WORK/starship" /usr/local/bin/starship
     }
@@ -586,10 +593,7 @@ if want "nvm"; then
         install "installing nvm $LATEST_NVM"
         if [[ ! -d "$HOME/.nvm" ]]; then record_tree "$HOME/.nvm"; fi
         # What nvm's installer does, without a script from the net that edits files on its own.
-        git init -q "$HOME/.nvm"
-        git -C "$HOME/.nvm" remote add origin https://github.com/nvm-sh/nvm.git 2>/dev/null || true
-        git -C "$HOME/.nvm" fetch -q --depth=1 origin "refs/tags/$LATEST_NVM"
-        git -C "$HOME/.nvm" checkout -q -f FETCH_HEAD
+        checkout_tag nvm-sh/nvm "$LATEST_NVM" "$HOME/.nvm"
         # The template loads nvm already.
         if [[ -n "$(rc_file)" ]] && ! grep -qs 'nvm\.sh' "$(rc_file)"; then
             rc_line 'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; . "$NVM_DIR/bash_completion"; fi'
@@ -613,7 +617,8 @@ if want "fnm"; then
         install "installing the latest fnm"
         FNM_ZIP=fnm-linux.zip
         if [[ "$(machine_arch)" == arm64 ]]; then FNM_ZIP=fnm-arm64.zip; fi
-        curl -fsSL -o "$WORK/$FNM_ZIP" "https://github.com/Schniz/fnm/releases/latest/download/$FNM_ZIP"
+        FNM_TAG="$(github_latest Schniz/fnm)"
+        github_download Schniz/fnm "$FNM_TAG" "$FNM_ZIP"
         unzip -q "$WORK/$FNM_ZIP" -d "$WORK"
         # Earlier releases left it in ~/.fnm where that folder was there.
         if [[ -d "$HOME/.fnm" ]]; then FNM_HOME="$HOME/.fnm"; fi

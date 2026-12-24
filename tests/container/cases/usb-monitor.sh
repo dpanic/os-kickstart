@@ -8,6 +8,7 @@ hook=https://chat.example.com/hooks/SECRET123
 monitor() { as_dev "sudo bash /tmp/modules/usb/monitor.sh $*" >/tmp/out 2>&1; }
 state=/var/lib/usb-monitor
 
+refuses_without_address usb/monitor.sh
 monitor "$hook" || { cat /tmp/out; fail "install failed"; }
 file_lacks /tmp/out SECRET123
 secret $state/webhook-url
@@ -29,6 +30,8 @@ file_has /tmp/posts dead:beef
 bash /usr/local/bin/usb-monitor-digest.sh
 file_has /tmp/posts "USB Monitor digest"
 posts_are_json
+address_hidden "$hook"
+takes_address_from_environment usb/monitor.sh $state/webhook-url
 
 [[ "$(stat -c '%a %U' /var/lib/kickstart/items/usb-monitor)" == "644 root" ]] || fail "no record that status can read"
 grep -rq SECRET123 /var/lib/kickstart && fail "the webhook address is in the record"

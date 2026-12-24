@@ -65,17 +65,15 @@ if [[ "$UNINSTALL" == true ]]; then
 fi
 
 install_yazi_from_zip() {
-    local label="$1" build
+    local label="$1" build tag
     need_arch "Yazi" amd64 arm64
     build=yazi-x86_64-unknown-linux-gnu
     if [[ "$(machine_arch)" == arm64 ]]; then build=yazi-aarch64-unknown-linux-gnu; fi
     ensure_cmd curl unzip
     $label "downloading latest yazi binary from GitHub"
-    local ZIP_URL="https://github.com/sxyazi/yazi/releases/latest/download/$build.zip"
-
-    echo "  downloading: $ZIP_URL"
-    curl -fsSL -o "$WORK/yazi.zip" "$ZIP_URL"
-    unzip -q "$WORK/yazi.zip" -d "$WORK"
+    tag="$(github_latest sxyazi/yazi)"
+    github_download sxyazi/yazi "$tag" "$build.zip"
+    unzip -q "$WORK/$build.zip" -d "$WORK"
 
     if ! "$WORK/$build/yazi" --version >/dev/null; then
         error "the downloaded yazi does not run on this machine. Nothing was changed."

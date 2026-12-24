@@ -36,10 +36,33 @@ count_steps() {
 TOTAL=$(count_steps)
 next() { STEP=$((STEP + 1)); echo "[$STEP/$TOTAL] $1..."; }
 
+# The keys that sign the packages: Google, Brave (three, it is changing them) and Signal.
+CHROME_KEYS=(EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796)
+BRAVE_KEYS=(DBF1A116C220B8C7164F98230686B78420038257 47D32A74E9A9E013A4B4926C68D513D36A73CD96 B2A3DCA350E67256740DF904DE4EC67BE4B0DCA0)
+SIGNAL_KEYS=(DBA36B5181D0C816F630E889D980A17457F6FB06)
+
 BRAVE_KEY=/usr/share/keyrings/brave-browser-archive-keyring.gpg
 BRAVE_REPO=/etc/apt/sources.list.d/brave-browser-release.sources
 SIGNAL_KEY=/usr/share/keyrings/signal-desktop-keyring.gpg
 SIGNAL_REPO=/etc/apt/sources.list.d/signal-desktop.sources
+
+# apt_source URL SUITE KEYRING ARCH: one of apt's own files, for packages signed by that key.
+apt_source() { printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' "$1" "$2" "$4" "$3"; }
+
+# The package brings its own apt source, so this one is only for the first download, in $WORK:
+# Google lists no checksum on its download page, but signs its repository.
+download_chrome() {
+    local apt=(-qq -o "Dir::Etc::sourcelist=$WORK/chrome.sources" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$WORK/lists"
+        -o "Dir::Cache=$WORK/cache" -o "APT::Architecture=$(machine_arch)" -o APT::Sandbox::User=root)
+    signing_key https://dl.google.com/linux/linux_signing_key.pub "$WORK/chrome.gpg" "${CHROME_KEYS[@]}"
+    apt_source https://dl.google.com/linux/chrome/deb/ stable "$WORK/chrome.gpg" "$(machine_arch)" >"$WORK/chrome.sources"
+    mkdir -p "$WORK/lists/partial" "$WORK/cache/archives/partial" "$WORK/chrome"
+    echo "  downloading: google-chrome-stable for $(machine_arch) from Google's apt repository"
+    if ! apt-get "${apt[@]}" update || ! (cd "$WORK/chrome" && apt-get "${apt[@]}" download google-chrome-stable); then
+        error "Chrome could not be downloaded, or it is not signed by Google. Not installed."
+        return 1
+    fi
+}
 
 # Not "google-chrome --version": the start script writes into the home at every run.
 version_of() { dpkg-query -W -f='${Version}' "$1"; }
@@ -54,11 +77,17 @@ if [[ "$UNINSTALL" == true ]]; then
     if want "chrome"; then
         echo "[REMOVE] Chrome..."
         open_record browser-chrome
+        CHROME_OURS=false
+        if ! has_record || recorded package apt google-chrome-stable; then CHROME_OURS=true; fi
         if has_record; then
             undo_recorded
         else
             remove "removing Google Chrome"
             if is_macos; then brew_remove google-chrome --cask; else apt_remove google-chrome-stable; fi
+        fi
+        # The apt source that the package makes for itself; apt keeps it, and would go on asking Google.
+        if is_linux && [[ "$CHROME_OURS" == true ]] && ! apt_installed google-chrome-stable; then
+            sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
         fi
     fi
 
@@ -127,10 +156,9 @@ if want "chrome"; then
             install "installing Chrome via Homebrew cask"
             cask_install google-chrome
         elif is_linux; then
-            install "downloading Chrome .deb from Google"
-            ensure_cmd curl
-            curl -fsSL -o "$WORK/chrome.deb" "https://dl.google.com/linux/direct/google-chrome-stable_current_$(machine_arch).deb"
-            apt_install "$WORK/chrome.deb"
+            install "installing Chrome"
+            download_chrome
+            apt_install "$WORK"/chrome/*.deb
             echo "  installed: Google Chrome $(version_of google-chrome-stable)"
         fi
     fi
@@ -160,10 +188,8 @@ if want "brave"; then
             cask_install brave-browser
         elif is_linux; then
             install "adding Brave apt repository"
-            ensure_cmd curl
-            curl -fsSLo "$WORK/brave.gpg" https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
-            put_file "$WORK/brave.gpg" "$BRAVE_KEY" 644
-            curl -fsSLo "$WORK/brave.sources" https://brave-browser-apt-release.s3.brave.com/brave-browser.sources
+            signing_key https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg "$BRAVE_KEY" "${BRAVE_KEYS[@]}"
+            apt_source https://brave-browser-apt-release.s3.brave.com stable "$BRAVE_KEY" "amd64 arm64" >"$WORK/brave.sources"
             put_file "$WORK/brave.sources" "$BRAVE_REPO" 644
             install "installing Brave"
             apt_install brave-browser
@@ -196,10 +222,8 @@ if want "signal"; then
             cask_install signal
         elif is_linux; then
             install "adding Signal apt repository"
-            ensure_cmd curl gpg
-            curl -fsSL https://updates.signal.org/desktop/apt/keys.asc | gpg --dearmor >"$WORK/signal.gpg"
-            put_file "$WORK/signal.gpg" "$SIGNAL_KEY" 644
-            curl -fsSLo "$WORK/signal.sources" https://updates.signal.org/static/desktop/apt/signal-desktop.sources
+            signing_key https://updates.signal.org/desktop/apt/keys.asc "$SIGNAL_KEY" "${SIGNAL_KEYS[@]}"
+            apt_source https://updates.signal.org/desktop/apt xenial "$SIGNAL_KEY" amd64 >"$WORK/signal.sources"
             put_file "$WORK/signal.sources" "$SIGNAL_REPO" 644
             install "installing Signal Desktop"
             apt_install signal-desktop

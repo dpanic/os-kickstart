@@ -27,13 +27,9 @@ DIGEST_SERVICE="/etc/systemd/system/usb-monitor-digest.service"
 DIGEST_TIMER="/etc/systemd/system/usb-monitor-digest.timer"
 DIGEST_INTERVAL="1h"
 
-if [[ $EUID -ne 0 ]]; then
-    echo "Error: this script must be run as root (sudo)."
-    exit 1
-fi
+[[ $EUID -eq 0 ]] || refuse "this script must be run as root (sudo). Nothing was changed."
 
 parse_update_flag "$@"
-WEBHOOK_URL="${_CLEAN_ARGS[0]:-}"
 open_record usb-monitor
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
@@ -68,17 +64,7 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
-# ── Resolve webhook URL ────────────────────────────────────────────────────
-
-if [[ -z "$WEBHOOK_URL" && -f "$STATE_DIR/webhook-url" ]]; then
-    WEBHOOK_URL="$(cat "$STATE_DIR/webhook-url")"
-fi
-
-if [[ -z "$WEBHOOK_URL" ]]; then
-    echo "Error: webhook URL is required."
-    echo "Usage: sudo $0 <webhook-url>"
-    exit 1
-fi
+read_webhook "$STATE_DIR/webhook-url" "${_CLEAN_ARGS[0]:-}"
 
 # ── Install / Update ───────────────────────────────────────────────────────
 
@@ -91,8 +77,7 @@ echo ""
 echo "[1/6] Creating state directory..."
 if [[ ! -d "$STATE_DIR" ]]; then record_tree "$STATE_DIR"; fi
 mkdir -p "$STATE_DIR"
-command install -m 600 /dev/null "$STATE_DIR/webhook-url"
-echo "$WEBHOOK_URL" > "$STATE_DIR/webhook-url"
+save_webhook "$STATE_DIR/webhook-url"
 echo "  done."
 
 echo "[2/6] Allowlist setup..."
@@ -176,15 +161,7 @@ ACTIVATE_MSG+=$'\n'"| Allowlist | ${ALLOW_COUNT} trusted devices |"
 ACTIVATE_MSG+=$'\n'"| Burst limit | max 3 alerts per 5 min |"
 ACTIVATE_MSG+=$'\n'"| Digest | every ${DIGEST_INTERVAL} (catches suppressed events) |"
 ACTIVATE_JSON=$(printf '%s' "$ACTIVATE_MSG" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed ':a;N;$!ba;s/\n/\\n/g')
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
-  -H 'Content-Type: application/json' \
-  -d "{\"username\":\"USB Monitor\",\"icon_emoji\":\":electric_plug:\",\"text\":\"${ACTIVATE_JSON}\"}") || true
-
-if [[ "$HTTP_CODE" == "200" ]]; then
-    echo "  webhook test: OK (HTTP $HTTP_CODE)"
-else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the monitor is in place, but check the address"
-fi
+test_webhook "{\"username\":\"USB Monitor\",\"icon_emoji\":\":electric_plug:\",\"text\":\"${ACTIVATE_JSON}\"}"
 echo "  done."
 
 echo ""

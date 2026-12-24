@@ -39,15 +39,10 @@ install_peazip_deb() {
 
     need_arch "PeaZip" amd64
     ensure_cmd curl
-    local PEAZIP_VER url deb
+    local PEAZIP_VER deb
     PEAZIP_VER="$(github_latest peazip/PeaZip)"
-    url="https://github.com/peazip/PeaZip/releases/download/${PEAZIP_VER}"
     deb="peazip_${PEAZIP_VER}.LINUX.GTK2-1_amd64.deb"
-
-    echo "  downloading: $url/$deb"
-    curl -fsSL -o "$WORK/$deb" "$url/$deb"
-    curl -fsSL -o "$WORK/SHA256.txt" "$url/SHA256.txt"
-    check_sha256 "$WORK/$deb" "$(tr -d '\r' <"$WORK/SHA256.txt" | awk -v f="$deb" '$2 == f { print $1 }')"
+    github_download peazip/PeaZip "$PEAZIP_VER" "$deb" SHA256.txt
     apt_install "$WORK/$deb"
 
     # The GTK2 .deb declares no Depends but dynamically links libgtk-x11-2.0,

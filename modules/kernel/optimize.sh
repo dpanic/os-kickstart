@@ -330,8 +330,7 @@ if want "ipv6"; then
 
     read -r CLIENT_ADDR _ <<<"${SSH_CONNECTION:-}"
     if [[ "$CLIENT_ADDR" == *:* ]]; then
-        error "you are connected over IPv6; this would cut you off. Nothing was changed. Connect over IPv4 first."
-        exit 1
+        refuse "you are connected over IPv6; this would cut you off. Nothing was changed. Connect over IPv4 first."
     fi
     open_record kernel-ipv6
     put_own "$SCRIPT_DIR/91-kickstart-no-ipv6.conf" "$IPV6_CONF" 644

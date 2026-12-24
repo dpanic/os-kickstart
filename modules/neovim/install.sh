@@ -95,10 +95,10 @@ echo "[1/4] neovim..."
 install_nvim_linux() {
     local label="$1"
     $label "downloading latest neovim from GitHub releases"
-    NVIM_URL="https://github.com/neovim/neovim/releases/latest/download/$NVIM_BUILD.tar.gz"
-    echo "  downloading: $NVIM_URL"
-    curl -fsSL -o "$WORK/nvim.tar.gz" "$NVIM_URL"
-    tar -xzf "$WORK/nvim.tar.gz" -C "$WORK"
+    local tag
+    tag="$(github_latest neovim/neovim)"
+    github_download neovim/neovim "$tag" "$NVIM_BUILD.tar.gz"
+    tar -xzf "$WORK/$NVIM_BUILD.tar.gz" -C "$WORK"
     if ! XDG_STATE_HOME="$WORK" "$WORK/$NVIM_BUILD/bin/nvim" --version >/dev/null; then
         error "the downloaded neovim does not run on this machine. Nothing was changed."
         exit 1
@@ -165,11 +165,7 @@ install_lazygit_linux() {
     local tag file
     tag="$(github_latest jesseduffield/lazygit)"
     file="lazygit_${tag#v}_$LAZYGIT_BUILD.tar.gz"
-    LAZYGIT_URL="https://github.com/jesseduffield/lazygit/releases/download/$tag"
-    echo "  downloading: $LAZYGIT_URL/$file"
-    curl -fsSL -o "$WORK/$file" "$LAZYGIT_URL/$file"
-    curl -fsSL -o "$WORK/lazygit.sums" "$LAZYGIT_URL/checksums.txt"
-    check_sha256 "$WORK/$file" "$(awk -v f="$file" '$2 == f { print $1 }' "$WORK/lazygit.sums")"
+    github_download jesseduffield/lazygit "$tag" "$file" checksums.txt
     tar -xzf "$WORK/$file" -C "$WORK" lazygit
     put_bin "$WORK/lazygit" /usr/local/bin/lazygit
     echo "  installed: lazygit $tag"

@@ -13,6 +13,9 @@ stubs=$(unconfined)
 [[ $stubs -gt 50 ]] || fail "expected Ubuntu's unconfined stubs, found $stubs"
 snapshot before
 
+echo "== refusals"
+refuses_without_address apparmor/setup.sh
+
 echo "== setup"
 setup "$hook" || { cat /tmp/out; fail "setup failed"; }
 file_has /tmp/out "AppArmor setup complete"
@@ -57,6 +60,8 @@ file_has /etc/apparmor.d/nvidia_modprobe "profile nvidia_modprobe {"
 $remind --complain >/dev/null
 posts_are_json
 sed -i 's/^AUTO_ENFORCE=.*/AUTO_ENFORCE="0"/' $remind
+address_hidden "$hook"
+takes_address_from_environment apparmor/setup.sh $state/webhook-url
 
 echo "== uninstall"
 setup --uninstall || { cat /tmp/out; fail "uninstall failed"; }
@@ -101,8 +106,7 @@ setup --uninstall
 
 echo "== aa-complain that stops early is said, with numbers"
 printf 'profile broken /usr/bin/broken flags=(a) flags=(b) {\n}\n' >/etc/apparmor.d/zz-broken
-! setup "$hook" || { cat /tmp/out; fail "an incomplete setup reported success"; }
-file_lacks /tmp/out "AppArmor setup complete"
-grep -qE 'NOT complete: [0-9]+ of [0-9]+ profile files' /tmp/out || { cat /tmp/out; fail "no numbers"; }
+ko as_dev "sudo bash /tmp/modules/apparmor/setup.sh $hook"; lacks "AppArmor setup complete"
+reason | grep -qE 'NOT complete: [0-9]+ of [0-9]+ profile files' || fail "the reason has no numbers: $(reason)"
 rm /etc/apparmor.d/zz-broken
 setup --uninstall

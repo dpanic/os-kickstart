@@ -14,7 +14,8 @@ install() { echo -e "  ${YELLOW}[INSTALL]${NC} $1"; }
 update()  { echo -e "  ${CYAN}[UPDATE]${NC} $1"; }
 remove()  { echo -e "  ${RED}[REMOVE]${NC} $1"; }
 warn()    { echo -e "  ${YELLOW}[WARNING]${NC} $1"; }
-error()   { echo -e "  ${RED}[ERROR]${NC} $1" >&2; }
+# The program shows the last [ERROR] as the reason, "said" tells finish that there is one.
+error()   { echo -e "  ${RED}[ERROR]${NC} $1" >&2; [[ ! -d "${WORK:-}" ]] || : >"$WORK/said"; }
 
 # Action flags: --update refreshes to latest, --uninstall removes
 UPDATE=false
@@ -45,12 +46,18 @@ detect_os() {
 
 OS="$(detect_os)"
 
+# Homebrew publishes no checksum for its installer, so this is the one that was read. It fetches
+# the current Homebrew by itself; to move on, read the new one and change both lines.
+BREW_COMMIT=6e00322e1cb8d4a9f048a35857771ab8a3f4eb00
+BREW_SHA256=1a3e980f037257256f665a6dd3a67091d6f760e62459ea73c1bbd2e454c6530b
+
 ensure_brew() {
     if command -v brew &>/dev/null; then
         return
     fi
     echo "Homebrew not found -- installing..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    download "https://raw.githubusercontent.com/Homebrew/install/$BREW_COMMIT/install.sh" "$WORK/brew.sh" "$BREW_SHA256"
+    /bin/bash "$WORK/brew.sh"
     eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv 2>/dev/null)"
 }
 
@@ -82,6 +89,7 @@ on_exit() { :; }
 finish() {
     local rc=$?
     on_exit || true
+    if [[ $rc -ne 0 && ! -e "$WORK/said" ]]; then error "stopped early with code $rc, the lines above say why"; fi
     rm -rf "$WORK" || true
     exit "$rc"
 }
@@ -724,17 +732,16 @@ need_arch() {
     arch="$(machine_arch)"
     for a in "$@"; do [[ "$a" == "$arch" ]] && return 0; done
     if [[ "$arch" == arm* ]]; then
-        error "$name has no ARM build. Nothing was changed."
+        refuse "$name has no ARM build. Nothing was changed."
     else
-        error "$name has no build for $arch. Nothing was changed."
+        refuse "$name has no build for $arch. Nothing was changed."
     fi
-    exit 1
 }
 
 # github_latest OWNER/REPO: the tag of the latest release.
 github_latest() {
     local tag
-    tag="$(curl -fsSI --max-time 30 "https://github.com/$1/releases/latest" 2>/dev/null \
+    tag="$(curl -fsSI --max-time 30 --retry 3 "https://github.com/$1/releases/latest" 2>/dev/null \
         | tr -d '\r' | sed -n 's|^[Ll]ocation: .*/tag/||p')" || tag=""
     if [[ -z "$tag" ]]; then
         error "could not determine latest version of $1 (see https://github.com/$1/releases)"
@@ -751,6 +758,101 @@ check_sha256() {
     fi
     error "the checksum of $(basename "$1") does not match what the project published. Not installed."
     return 1
+}
+
+# fetch URL: to stdout. Only for what is checked afterwards.
+fetch() { curl -fsSL --connect-timeout 30 --retry 2 "$1" || { error "could not download $1"; return 1; }; }
+
+# download URL FILE SUM: how every program gets here. SUM is the one the project publishes.
+download() {
+    if [[ ! "$3" =~ ^[0-9a-f]{64}$ ]]; then
+        error "found no checksum for $(basename "$1"). Not installed."
+        return 1
+    fi
+    echo "  downloading: $1"
+    fetch "$1" >"$2" || return 1
+    check_sha256 "$2" "$3"
+}
+
+# github_download OWNER/REPO TAG FILE [SUMS]: into $WORK, checked with the project's list SUMS, or
+# with the checksum GitHub shows where the project has no list.
+github_download() {
+    local base="https://github.com/$1/releases/download/$2" sum
+    if [[ -n "${4:-}" ]]; then
+        sum="$(fetch "$base/$4" | tr -d '\r' | awk -v f="$3" 'NF == 1 || $2 == f || $2 == "*" f { print $1 }')" || return 1
+    else
+        sum="$(github_digest "$1" "$2" "$3")"
+    fi
+    download "$base/$3" "$WORK/$3" "$sum"
+}
+
+# github_digest OWNER/REPO TAG FILE: the API answers 60 times an hour, the page behind it always.
+github_digest() {
+    local sum
+    sum="$(curl -fsSL --max-time 30 "https://api.github.com/repos/$1/releases/tags/$2" 2>/dev/null \
+        | awk -F'"' -v f="$3" '$2 == "name" { n = $4 } $2 == "digest" && n == f { sub(/^sha256:/, "", $4); print $4 }')" || sum=""
+    if [[ -z "$sum" ]]; then
+        sum="$(curl -fsSL --max-time 30 "https://github.com/$1/releases/expanded_assets/$2" 2>/dev/null \
+            | tr '<' '\n' | grep -F "digest for $3\"" | sed -n 's/.* value="sha256:\([0-9a-f]*\)".*/\1/p')" || sum=""
+    fi
+    echo "$sum"
+}
+
+# signing_key URL FILE FINGERPRINT...: these keys and no others get into FILE. apt checks every
+# package against them, so the address alone cannot bring in another key.
+signing_key() {
+    local url="$1" file="$2" armor=()
+    shift 2
+    ensure_cmd curl gpg
+    if [[ "$file" == *.asc ]]; then armor=(--armor); fi
+    (umask 077; mkdir -p "$WORK/gnupg")
+    fetch "$url" >"$WORK/key" || return 1
+    gpg --homedir "$WORK/gnupg" --batch --quiet --import "$WORK/key" 2>/dev/null || true
+    gpg --homedir "$WORK/gnupg" --batch --quiet ${armor[@]+"${armor[@]}"} --export "$@" >"$WORK/keyring" 2>/dev/null || true
+    if [[ ! -s "$WORK/keyring" ]]; then
+        error "the signing key at $url is not the one kickstart knows. Not installed."
+        return 1
+    fi
+    if [[ "$file" == "$WORK"/* ]]; then mv "$WORK/keyring" "$file"; else put_file "$WORK/keyring" "$file" 644; fi
+}
+
+# checkout_tag OWNER/REPO TAG DIR: a clone at a release. git checks what it gets by its hashes.
+checkout_tag() {
+    git init -q "$3"
+    git -C "$3" remote add origin "https://github.com/$1.git" 2>/dev/null || true
+    git -C "$3" fetch -q --depth=1 "https://github.com/$1.git" "refs/tags/$2"
+    git -C "$3" checkout -q -f FETCH_HEAD
+}
+
+# ── Webhook: whoever has the address can post to the channel, so it is never printed ──────────
+# read_webhook STORED [ADDRESS]: from the program, by hand as an argument, or from the last setup.
+read_webhook() {
+    WEBHOOK_URL="${KICKSTART_WEBHOOK:-${2:-}}"
+    unset KICKSTART_WEBHOOK
+    if [[ -n "$WEBHOOK_URL" ]]; then
+        [[ "$WEBHOOK_URL" =~ ^https://[A-Za-z0-9._~:/?\#%@\&=+-]+$ ]] \
+            || refuse "the webhook address has to start with https:// and may have only letters, digits and . _ ~ : / ? # % @ & = + - in it. Nothing was changed."
+    elif [[ -f "$1" ]]; then
+        WEBHOOK_URL="$(cat "$1")"
+    fi
+    [[ -n "$WEBHOOK_URL" ]] || refuse "a webhook address is needed: sudo $0 <address>. Nothing was changed."
+}
+
+save_webhook() {
+    command install -m 600 /dev/null "$1"
+    printf '%s\n' "$WEBHOOK_URL" >"$1"
+}
+
+# test_webhook JSON: curl reads the address from a file, "ps" shows its arguments to everyone.
+test_webhook() {
+    local code
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST -H 'Content-Type: application/json' \
+        -K <(printf 'url = "%s"\n' "$WEBHOOK_URL") -d "$1")" || true
+    if [[ "$code" == 200 ]]; then
+        echo "  webhook test: OK (HTTP $code)"
+    else
+        echo "  webhook test: FAILED (HTTP $code) -- everything is in place, but check the address"
+    fi
 }
 
 # github_https: public repositories are cloned over https even where the user's git config sends

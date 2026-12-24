@@ -55,9 +55,7 @@ install_go() {
 
     $label "downloading $GO_VERSION from go.dev"
     on_exit() { sudo rm -rf "$GO_INSTALL_DIR.kickstart"; }
-    echo "  downloading: https://go.dev/dl/$file"
-    curl -fsSL -o "$WORK/$file" "https://go.dev/dl/$file"
-    check_sha256 "$WORK/$file" \
+    download "https://go.dev/dl/$file" "$WORK/$file" \
         "$(awk -F'"' -v f="$file" '$2 == "filename" { hit = ($4 == f) } hit && $2 == "sha256" { print $4 }' <<<"$list")"
 
     # The Go that is there stays until the new one has run.

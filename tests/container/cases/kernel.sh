@@ -38,7 +38,7 @@ echo "--- ipv6"
 : >/tmp/sysctl.log; ok module $K ipv6; grep -q 91-kickstart-no-ipv6.conf /tmp/sysctl.log || fail "not applied at once"
 ok module $K ipv6 --uninstall; has "IPv6 is on again"; grep -q 'all.disable_ipv6=0' /tmp/sysctl.log || fail "not on at once"
 ok module $K ipv6; touch /tmp/sysctl-fails; ok module $K ipv6 --uninstall; has "back after a reboot"; rm /tmp/sysctl-fails
-ko as_dev "SSH_CONNECTION='2001:db8::7 5000 2001:db8::1 22' bash /tmp/modules/$K ipv6"; has "connected over IPv6"
+ko as_dev "SSH_CONNECTION='2001:db8::7 5000 2001:db8::1 22' bash /tmp/modules/$K ipv6"; refused "connected over IPv6"
 snapshot after; same before after
 
 echo "--- limits: no more than the kernel takes (24.04 has fs.nr_open 1048576)"

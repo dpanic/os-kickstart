@@ -58,7 +58,8 @@ send_webhook() {
     payload=$(printf '{"username":"AppArmor Monitor","icon_emoji":":shield:","text":"%s"}' "$text")
 
     local http_code
-    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
+    # Not as an argument: "ps" shows those to everyone.
+    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST -K <(printf 'url = "%s"\n' "$WEBHOOK_URL") \
         -H 'Content-Type: application/json' \
         -d "$payload") || true
 

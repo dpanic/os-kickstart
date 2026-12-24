@@ -81,10 +81,9 @@ elif is_linux; then
     else
         install "installing Docker from official repo"
 
-        pkg_install ca-certificates curl
-
-        curl -fsSL -o "$WORK/docker.asc" https://download.docker.com/linux/ubuntu/gpg
-        put_file "$WORK/docker.asc" /etc/apt/keyrings/docker.asc 644
+        pkg_install ca-certificates
+        signing_key https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc \
+            9DC858229FC7DD38854AE2D88D81803C0EBFCD88
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
 https://download.docker.com/linux/ubuntu \
 $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \

@@ -37,17 +37,13 @@ set -euo pipefail
 # Example:
 #   sudo ./setup.sh --auto-enforce https://chat.example.tld/hooks/XXXX
 
-if [[ $EUID -ne 0 ]]; then
-    echo "Error: this script must be run as root (sudo)."
-    exit 1
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${KICKSTART_STATE_DIR:=/var/lib/kickstart}"
 source "$SCRIPT_DIR/../lib.sh"
+[[ $EUID -eq 0 ]] || refuse "this script must be run as root (sudo). Nothing was changed."
 
 # Parse flags and positional args
-WEBHOOK_URL=""
+ADDRESS=""
 AUTO_ENFORCE=0
 DOCKER_SAFE="${DOCKER_SAFE:-1}"
 parse_update_flag "$@"
@@ -56,7 +52,7 @@ for arg in ${_CLEAN_ARGS[@]+"${_CLEAN_ARGS[@]}"}; do
     case "$arg" in
         --auto-enforce)   AUTO_ENFORCE=1 ;;
         --no-docker-safe) DOCKER_SAFE=0 ;;
-        *)                WEBHOOK_URL="$arg" ;;
+        *)                ADDRESS="$arg" ;;
     esac
 done
 
@@ -298,28 +294,11 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
-if [[ -z "$WEBHOOK_URL" && -f "$WEBHOOK_FILE" ]]; then
-    WEBHOOK_URL="$(cat "$WEBHOOK_FILE")"
-fi
 # Versions up to 1.11.0 kept the address inside the script, which every user can read
-if [[ -z "$WEBHOOK_URL" && -f "$SCRIPT_PATH" ]]; then
-    WEBHOOK_URL=$(grep -oP '^WEBHOOK_URL="\K[^"]+' "$SCRIPT_PATH" 2>/dev/null || true)
+if [[ -z "$ADDRESS" && ! -f "$WEBHOOK_FILE" && -f "$SCRIPT_PATH" ]]; then
+    ADDRESS="$(sed -n 's/^WEBHOOK_URL="\([^"]*\)"$/\1/p' "$SCRIPT_PATH")"
 fi
-
-if [[ -z "$WEBHOOK_URL" ]]; then
-    echo "Error: webhook URL is required."
-    echo "Usage: sudo $0 [--auto-enforce] [--no-docker-safe] <webhook-url>"
-    exit 1
-fi
-
-# Restrict the address to the URL character classes from RFC 3986, so that no
-# quote, control byte or shell metacharacter is ever stored.
-if [[ ! "$WEBHOOK_URL" =~ ^https://[A-Za-z0-9._~:/?\#%@\&=+-]+$ ]]; then
-    echo "Error: webhook URL is not valid."
-    echo "       Allowed: A-Z a-z 0-9 . _ ~ : / ? # % @ & = + -"
-    echo "       Must start with https://"
-    exit 1
-fi
+read_webhook "$WEBHOOK_FILE" "$ADDRESS"
 
 echo "=== AppArmor Learning Mode Setup ==="
 echo "  Learning period: ${LEARNING_DAYS} days"
@@ -332,11 +311,9 @@ echo "  Docker-safe: $([[ "$DOCKER_SAFE" == "1" ]] && echo on || echo off)"
 echo "  Webhook: $(cut -d/ -f1-3 <<< "$WEBHOOK_URL")/..."
 echo ""
 
-# The address lets anyone post to the channel, so only root may read it
 if [[ ! -d "$STATE_DIR" ]]; then record_tree "$STATE_DIR"; fi
 mkdir -p "$STATE_DIR"
-command install -m 600 /dev/null "$WEBHOOK_FILE"
-echo "$WEBHOOK_URL" > "$WEBHOOK_FILE"
+save_webhook "$WEBHOOK_FILE"
 
 echo "[1/5] Installing apparmor-utils..."
 # Deliberately NOT installing apparmor-profiles / apparmor-profiles-extra -- see
@@ -450,7 +427,8 @@ else
     MESSAGE_TEXT=":shield: *AppArmor: ${LEARNING_DAYS}-day learning period is complete*\n\n*Host:* \`${HOSTNAME}\`\n*Profiles in complain mode:* ${PROFILES_COUNT}\n*Logged allowed violations:* ${LOG_VIOLATIONS}\n\nReview learned rules:\n\`\`\`\nsudo aa-logprof\n\`\`\`\nThen enforce the profiles that learned:\n\`\`\`\nsudo $0 --enforce\n\`\`\`\nVerify:\n\`\`\`\nsudo aa-status | head -20\n\`\`\`"
 fi
 
-curl -s -X POST "$WEBHOOK_URL" \
+# Not as an argument: "ps" shows those to everyone.
+curl -s -X POST -K <(printf 'url = "%s"\n' "$WEBHOOK_URL") \
   -H 'Content-Type: application/json' \
   -d @- <<EOFMSG
 {
@@ -514,23 +492,11 @@ if [[ "$AUTO_ENFORCE" == "1" ]]; then
 else
     TEST_TEXT=":white_check_mark: *AppArmor learning mode activated on \`$(hostname)\`* ($COVERED of $TOTAL profile files).\nReminder in ${LEFT_DAYS} days."
 fi
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
-  -H 'Content-Type: application/json' \
-  -d "{\"username\": \"AppArmor Bot\", \"icon_emoji\": \":shield:\", \"text\": \"${TEST_TEXT}\"}") || true
-
-if [[ "$HTTP_CODE" == "200" ]]; then
-    echo "  webhook test: OK (HTTP $HTTP_CODE)"
-else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the setup is in place, but check the address"
-fi
+test_webhook "{\"username\": \"AppArmor Bot\", \"icon_emoji\": \":shield:\", \"text\": \"${TEST_TEXT}\"}"
 echo "  done."
 
 echo ""
-if [[ $LEARNING_OK -eq 1 ]]; then
-    echo "=== AppArmor setup complete ==="
-else
-    echo "=== AppArmor setup NOT complete: $COVERED of $TOTAL profile files are in learning mode ==="
-fi
+if [[ $LEARNING_OK -eq 1 ]]; then echo "=== AppArmor setup complete ==="; fi
 echo ""
 echo "Timer fires on: $(date -d "$DUE" '+%A %Y-%m-%d %H:%M')"
 if ls "$DISABLE_DIR"/* >/dev/null 2>&1; then
@@ -544,4 +510,7 @@ else
     echo "Mode: REMINDER (manual enforce)"
     echo "  After the reminder: sudo aa-logprof ; then: sudo $SCRIPT_PATH --enforce"
 fi
-[[ $LEARNING_OK -eq 1 ]]
+if [[ $LEARNING_OK -ne 1 ]]; then
+    error "AppArmor setup NOT complete: $COVERED of $TOTAL profile files are in learning mode"
+    exit 1
+fi

@@ -288,10 +288,9 @@ if [[ "$UNINSTALL" == true ]]; then
         undo_recorded
         exit 0
     fi
-    BEFORE="$(listening "$CONF")" || { error "sshd cannot read its present settings: $(sudo "$SSHD" -t 2>&1)"; exit 1; }
+    BEFORE="$(listening "$CONF")" || refuse "sshd cannot read its present settings. Nothing was changed. It says: $(sudo "$SSHD" -t 2>&1)"
     if [[ "$REPLACED" == true ]] && ! find_original; then
-        error "no backup of your sshd_config and no default at $DISTRO_CONF. Nothing was changed."
-        exit 1
+        refuse "no backup of your sshd_config and no default at $DISTRO_CONF. Nothing was changed."
     fi
     save_state
     if has_record && ! is_ours "$DROPIN"; then move_aside "$DROPIN"; fi
@@ -301,7 +300,7 @@ if [[ "$UNINSTALL" == true ]]; then
     else
         sudo sed -i "\\|^${INCLUDE_LINE}\$|d" "$CONF"
     fi
-    if ! sudo "$SSHD" -t; then exit 1; fi
+    if ! sudo "$SSHD" -t; then error "sshd refuses the settings without kickstart's file"; exit 1; fi
     AFTER="$(listening "$CONF")"
     [[ "$(ports "$BEFORE")" == "$(ports "$AFTER")" ]] || PORTS_CHANGED=true
     if ! restart_sshd; then error "sshd did not restart"; exit 1; fi
@@ -329,38 +328,33 @@ echo ""
 
 echo "[1/3] Checking who can log in with a key..."
 if ! problem="$(sudo "$SSHD" -t 2>&1)"; then
-    error "sshd already refuses its present settings. Nothing was changed. It says:
+    refuse "sshd already refuses its present settings. Nothing was changed. It says:
 $problem"
-    exit 1
 fi
 
 cp "$SCRIPT_DIR/00-kickstart.conf" "$WORK/00-kickstart.conf"
 MAIN="$CONF"
 if [[ "$REPLACED" == true ]] && ! find_original; then
-    error "an older kickstart replaced $CONF and there is no original to go back to. It stays as it is; password login is off in it."
-    exit 1
+    refuse "an older kickstart replaced $CONF and there is no original to go back to. It stays as it is; password login is off in it."
 fi
 
 # The settings as they will be: kickstart's lines first, then the user's file.
 { echo "Include $WORK/00-kickstart.conf"; sudo cat "$MAIN"; } >"$WORK/candidate"
 if ! problem="$(sudo "$SSHD" -t -f "$WORK/candidate" 2>&1)"; then
-    error "sshd would refuse the new settings. Nothing was changed. It says:
+    refuse "sshd would refuse the new settings. Nothing was changed. It says:
 $problem"
-    exit 1
 fi
 
 KEY_USERS="$(who_can "$WORK/candidate")"
 if [[ -z "$KEY_USERS" ]]; then
-    error "no account that may log in over SSH has a usable key, so without a password nobody could log in.
+    refuse "no account that may log in over SSH has a usable key, so without a password nobody could log in.
   Nothing was changed. From your own computer run:  ssh-copy-id $ME@<this machine>
   then run this again."
-    exit 1
 fi
 if ! grep -qxF "$ME" <<<"$KEY_USERS"; then
     if [[ -n "${SSH_CONNECTION:-}" ]]; then
-        error "you are connected over SSH as $ME, and $ME could not log in again without a password.
+        refuse "you are connected over SSH as $ME, and $ME could not log in again without a password.
   Nothing was changed. From your own computer run:  ssh-copy-id $ME@<this machine>"
-        exit 1
     fi
     warn "$ME has no usable key and will not be able to log in over SSH, only: $(xargs <<<"$KEY_USERS")"
 fi
@@ -375,19 +369,16 @@ fi
 if [[ "$REPLACED" == true ]]; then
     # Going back to the user's own file must not cut anyone off or let more people in.
     if [[ -n "$EXCEPTIONS" ]]; then
-        error "your own sshd_config allows password login for: $(paste -sd, <<<"$EXCEPTIONS")
+        refuse "your own sshd_config allows password login for: $(paste -sd, <<<"$EXCEPTIONS")
   kickstart's old file stays in place and keeps it off. Nothing was changed."
-        exit 1
     fi
     if grep -qxF "$ME" <<<"$(who_can "$CONF")" && ! grep -qxF "$ME" <<<"$KEY_USERS"; then
-        error "$ME can log in now and could not with your own sshd_config (AllowUsers or similar). Nothing was changed."
-        exit 1
+        refuse "$ME can log in now and could not with your own sshd_config (AllowUsers or similar). Nothing was changed."
     fi
     AFTER="$(listening "$WORK/candidate")"
     if ! grep -qE '^(0\.0\.0\.0|\[::\]):' <<<"$AFTER"; then
         if [[ -n "${SSH_CONNECTION:-}" ]] && ! grep -qF "$SERVER_ADDR" <<<"$AFTER"; then
-            error "your own sshd_config does not listen on $SERVER_ADDR, the address you are connected to. Nothing was changed."
-            exit 1
+            refuse "your own sshd_config does not listen on $SERVER_ADDR, the address you are connected to. Nothing was changed."
         fi
         warn "with your own sshd_config sshd listens only on: $(xargs <<<"$AFTER")"
     fi
