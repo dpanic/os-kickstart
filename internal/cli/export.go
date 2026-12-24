@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 // export prints a profile with the items that are on this machine.
