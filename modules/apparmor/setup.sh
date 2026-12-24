@@ -3,9 +3,14 @@ set -euo pipefail
 
 # AppArmor Learning Mode Setup
 # Author: Dusan Panic <dpanic@gmail.com>
-# Installs apparmor-utils, switches all profiles to complain (learning) mode,
-# and installs a systemd timer that fires after LEARNING_DAYS to enforce (or
+# Installs apparmor-utils, switches the enforcing profiles to complain (learning)
+# mode, and installs a systemd timer that fires after LEARNING_DAYS to enforce (or
 # remind). Sends Slack/Rocket.Chat-compatible webhook notifications.
+#
+# Only profiles in enforce mode take part. Ubuntu ships its app profiles (Chrome,
+# Brave, Signal...) as `unconfined`, with almost no rules: complain and enforce would
+# both strip that flag, and enforce would then block the app. profiles.py records
+# every profile before the switch, and uninstall puts back exactly those.
 #
 # Docker safety (why this differs from a naive "complain everything"):
 #   Some Ubuntu builds ship an AppArmor `runc`/`crun` profile that breaks
@@ -53,6 +58,10 @@ for arg in "$@"; do
 done
 
 LEARNING_DAYS=30
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="/var/lib/apparmor-setup"
+RECORD_DIR="$STATE_DIR/profiles"        # written by profiles.py
+WEBHOOK_FILE="$STATE_DIR/webhook-url"
 SCRIPT_PATH="/usr/local/bin/apparmor-remind.sh"
 SERVICE_PATH="/etc/systemd/system/apparmor-enforce.service"
 TIMER_PATH="/etc/systemd/system/apparmor-enforce.timer"
@@ -99,15 +108,9 @@ disable_runtime_profiles() {
     done
 }
 
-# Patch Ubuntu 24.04 userns stubs and local overrides so bwrap/glycin/desktop apps work
-patch_userns_stubs() {
-    local p app
-    for p in code desktop-icons-ng loupe libreoffice-soffice.bin; do
-        if [[ -f "/etc/apparmor.d/$p" ]]; then
-            sed -i 's|^\(profile [^{]*\)\({.*$\)|\1flags=(attach_disconnected, mediate_deleted) \2|' "/etc/apparmor.d/$p" 2>/dev/null || true
-        fi
-    done
-
+# Fill the local overrides of the desktop profiles, where they exist, so bwrap works under them
+write_local_overrides() {
+    local app
     cat << 'EOF' > /etc/apparmor.d/local/bwrap-userns-rules
   capability,
   network,
@@ -138,11 +141,9 @@ patch_userns_stubs() {
   owner @{HOME}/.local/share/gvfs-metadata/** r,
 EOF
 
-    for app in code desktop-icons-ng loupe; do
-        if [[ -f "/etc/apparmor.d/local/$app" ]]; then
-            cat /etc/apparmor.d/local/bwrap-userns-rules > "/etc/apparmor.d/local/$app"
-        fi
-    done
+    if [[ -f /etc/apparmor.d/local/desktop-icons-ng ]]; then
+        cat /etc/apparmor.d/local/bwrap-userns-rules > /etc/apparmor.d/local/desktop-icons-ng
+    fi
 
     cat << 'EOF' > /etc/apparmor.d/local/bwrap-userns-rules-lo
   capability,
@@ -183,19 +184,24 @@ EOF
 }
 
 
-# Echo (one per line) the profile files to enforce: every top-level profile in
-# /etc/apparmor.d/ EXCEPT the runtime profiles and anything already disabled.
-enforce_list() {
-    local f base e skip
-    for f in /etc/apparmor.d/*; do
-        [[ -f "$f" ]] || continue
-        base="$(basename "$f")"
-        skip=0
-        for e in "${RUNTIME_PROFILES[@]}"; do [[ "$base" == "$e" ]] && skip=1; done
-        [[ -e "$DISABLE_DIR/$base" ]] && skip=1
-        [[ $skip -eq 1 ]] && continue
-        printf '%s\n' "$f"
+profiles() { python3 "$SCRIPT_DIR/profiles.py" "$@"; }
+
+# Load the profile files named on stdin as "reload <file>" again.
+reload_profiles() {
+    local action f failed=0
+    while read -r action f; do
+        [[ "$action" == "reload" ]] || continue
+        apparmor_parser -r "$f" >/dev/null || failed=$((failed + 1))
     done
+    [[ $failed -eq 0 ]] || echo "  WARNING: $failed profile(s) did not load; a reboot loads them again." >&2
+}
+
+# Versions up to 1.11.0 kept no record and damaged some profiles; put that right once.
+repair_old_setup() {
+    [[ -d "$RECORD_DIR" ]] && return 0
+    local legacy=()
+    [[ -f "$SCRIPT_PATH" ]] && legacy=(--legacy)
+    profiles repair "${legacy[@]}" | reload_profiles
 }
 
 # Break down the profiles that stayed in enforce after the complain switch.
@@ -246,18 +252,26 @@ for name, mode in profiles.items():
 if [[ "$MODE" == "uninstall" ]]; then
     echo "=== AppArmor -- Revert ==="
     echo ""
-    echo "[1/3] Switching profiles back to enforce (container-runtime profiles stay disabled)..."
-    mapfile -t _files < <(enforce_list)
-    if [[ ${#_files[@]} -gt 0 ]]; then
-        aa-enforce "${_files[@]}" 2>&1 | tail -5 || true
+    echo "[1/3] Putting the profiles that learned back into enforce..."
+    repair_old_setup
+    _todo="$(profiles restore)"
+    reload_profiles <<< "$_todo"
+    # Profiles edited since (aa-logprof) keep the edits and only change mode.
+    mapfile -t _edited < <(sed -n 's/^enforce //p' <<< "$_todo")
+    if [[ ${#_edited[@]} -gt 0 ]]; then
+        aa-enforce "${_edited[@]}" || echo "  WARNING: aa-enforce failed; still in complain mode: ${_edited[*]}" >&2
     fi
-    echo "  done. ${RUNTIME_PROFILES[*]} left disabled so docker keeps working;"
-    echo "  re-enable manually (rm $DISABLE_DIR/<name>) only on a fixed AppArmor build."
+    echo "  done."
+    for _p in "${RUNTIME_PROFILES[@]}"; do
+        [[ -L "$DISABLE_DIR/$_p" ]] || continue
+        echo "  $_p stays disabled so docker keeps working; on a fixed AppArmor build: sudo rm $DISABLE_DIR/$_p"
+    done
 
     echo "[2/3] Removing reminder script and timer..."
     systemctl disable apparmor-enforce.timer 2>/dev/null || true
     systemctl stop apparmor-enforce.timer 2>/dev/null || true
     rm -f "$SERVICE_PATH" "$TIMER_PATH" "$SCRIPT_PATH"
+    rm -rf "$STATE_DIR"
     systemctl daemon-reload
     echo "  done."
 
@@ -269,7 +283,10 @@ if [[ "$MODE" == "uninstall" ]]; then
     exit 0
 fi
 
-# On update without webhook arg, read it from the existing installed script
+if [[ -z "$WEBHOOK_URL" && -f "$WEBHOOK_FILE" ]]; then
+    WEBHOOK_URL="$(cat "$WEBHOOK_FILE")"
+fi
+# Versions up to 1.11.0 kept the address inside the script, which every user can read
 if [[ -z "$WEBHOOK_URL" && -f "$SCRIPT_PATH" ]]; then
     WEBHOOK_URL=$(grep -oP '^WEBHOOK_URL="\K[^"]+' "$SCRIPT_PATH" 2>/dev/null || true)
 fi
@@ -280,13 +297,10 @@ if [[ -z "$WEBHOOK_URL" ]]; then
     exit 1
 fi
 
-# Validate the webhook URL strictly. This string is later interpolated into a
-# sed substitution that writes a root-executed script and into a curl JSON body,
-# so any control byte, quote, or shell metacharacter could escape its context
-# and become code. Restrict to the unreserved + reserved URL character classes
-# from RFC 3986; reject anything else.
+# Restrict the address to the URL character classes from RFC 3986, so that no
+# quote, control byte or shell metacharacter is ever stored.
 if [[ ! "$WEBHOOK_URL" =~ ^https://[A-Za-z0-9._~:/?\#%@\&=+-]+$ ]]; then
-    echo "Error: webhook URL contains characters that are not safe to embed in a script."
+    echo "Error: webhook URL is not valid."
     echo "       Allowed: A-Z a-z 0-9 . _ ~ : / ? # % @ & = + -"
     echo "       Must start with https://"
     exit 1
@@ -300,24 +314,35 @@ else
     echo "  Mode: REMINDER ONLY (manual enforce after ${LEARNING_DAYS} days)"
 fi
 echo "  Docker-safe: $([[ "$DOCKER_SAFE" == "1" ]] && echo on || echo off)"
-echo "  Webhook: ${WEBHOOK_URL:0:50}..."
+echo "  Webhook: $(cut -d/ -f1-3 <<< "$WEBHOOK_URL")/..."
 echo ""
 
-echo "[1/5] Installing apparmor-utils & patching desktop userns stubs..."
+# The address lets anyone post to the channel, so only root may read it
+mkdir -p "$STATE_DIR"
+command install -m 600 /dev/null "$WEBHOOK_FILE"
+echo "$WEBHOOK_URL" > "$WEBHOOK_FILE"
+
+echo "[1/5] Installing apparmor-utils..."
 # Deliberately NOT installing apparmor-profiles / apparmor-profiles-extra -- see
 # the header note. The base apparmor package already provides the profiles.
 apt-get install -y apparmor-utils
-patch_userns_stubs
+write_local_overrides
+repair_old_setup
 echo "  done."
 
-echo "[2/5] Switching /etc/apparmor.d profiles to complain (learning) mode..."
-# Don't let a single profile's non-zero exit abort the whole setup (pipefail
-# would otherwise propagate aa-complain's status through `| tail`). Capture/warn.
-set +e
-aa-complain /etc/apparmor.d/* 2>&1 | tail -5
-_aa_rc=${PIPESTATUS[0]}
-set -e
-[[ $_aa_rc -ne 0 ]] && echo "  WARNING: aa-complain exited $_aa_rc -- some profiles may not have switched; continuing." >&2
+echo "[2/5] Switching the enforcing profiles to complain (learning) mode..."
+_list="$(profiles learn)"
+mapfile -t _learn < <(sed '/^$/d' <<< "$_list")
+_aa_rc=0
+if [[ ${#_learn[@]} -gt 0 ]]; then
+    # One bad profile makes aa-complain stop; the rest of the setup still goes on.
+    aa-complain "${_learn[@]}" 2>&1 | tail -5 || _aa_rc=${PIPESTATUS[0]}
+fi
+read -r COVERED TOTAL < <(profiles coverage)
+LEARNING_OK=0
+[[ $_aa_rc -eq 0 && "$COVERED" == "$TOTAL" ]] && LEARNING_OK=1
+echo "  In complain mode: $COVERED of $TOTAL profile files."
+[[ $LEARNING_OK -eq 1 ]] || echo "  WARNING: aa-complain stopped early (exit $_aa_rc), see its message above." >&2
 
 if [[ "$DOCKER_SAFE" == "1" ]]; then
     echo "  docker-safe: testing container creation under complain mode..."
@@ -349,20 +374,34 @@ echo "[3/5] Creating reminder/enforce script at $SCRIPT_PATH..."
 cat > "$SCRIPT_PATH" << 'REMIND_SCRIPT'
 #!/bin/bash
 # Generated by os-kickstart apparmor setup.sh -- fired once by a systemd timer.
-WEBHOOK_URL="__WEBHOOK_URL__"
+#   sudo apparmor-remind.sh --enforce    enforce the profiles that learned
+#   sudo apparmor-remind.sh --complain   put them back into learning
+WEBHOOK_URL="$(cat __STATE_DIR__/webhook-url 2>/dev/null)"
+RECORD_DIR="__STATE_DIR__/profiles"
 AUTO_ENFORCE="__AUTO_ENFORCE__"
 LEARNING_DAYS="__LEARNING_DAYS__"
 DISABLE_DIR="/etc/apparmor.d/disable"
 RUNTIME_PROFILES=(__RUNTIME_PROFILES__)
 HOSTNAME=$(hostname)
 
-# True if a profile must be excluded from enforce (runtime profile or disabled).
-excluded() {
-    local base="$1" e
-    for e in "${RUNTIME_PROFILES[@]}"; do [ "$base" = "$e" ] && return 0; done
-    [ -e "$DISABLE_DIR/$base" ] && return 0
-    return 1
+# Run aa-enforce or aa-complain on the profiles this setup switched, and no others: those
+# shipped as unconfined would lose that flag. Disabled ones stay disabled.
+switch_mode() {
+    local tool="$1" copy name file files=()
+    for copy in "$RECORD_DIR"/*; do
+        name="$(basename "$copy")"
+        file="/etc/apparmor.d/$name"
+        [ -f "$file" ] && [ ! -e "$DISABLE_DIR/$name" ] || continue
+        grep -qE 'flags=\([^)]*(unconfined|default_allow)' "$file" && continue
+        files+=("$file")
+    done
+    [ ${#files[@]} -eq 0 ] || "$tool" "${files[@]}"
 }
+
+case "${1:-}" in
+    --enforce)  switch_mode aa-enforce; exit ;;
+    --complain) switch_mode aa-complain; exit ;;
+esac
 
 # 0 if docker can create a container, 1 if AppArmor breaks it.
 docker_ok() {
@@ -377,13 +416,7 @@ docker_ok() {
 }
 
 if [ "$AUTO_ENFORCE" = "1" ]; then
-    to_enforce=()
-    for f in /etc/apparmor.d/*; do
-        [ -f "$f" ] || continue
-        excluded "$(basename "$f")" && continue
-        to_enforce+=("$f")
-    done
-    aa-enforce "${to_enforce[@]}" >/dev/null 2>&1 || true
+    switch_mode aa-enforce >/dev/null 2>&1 || true
     # Belt-and-suspenders: keep the runtime profiles unloaded.
     for p in "${RUNTIME_PROFILES[@]}"; do apparmor_parser -R "/etc/apparmor.d/$p" 2>/dev/null || true; done
     logger "AppArmor: auto-enforced (excluding ${RUNTIME_PROFILES[*]}) after ${LEARNING_DAYS}-day learning period"
@@ -392,13 +425,13 @@ if [ "$AUTO_ENFORCE" = "1" ]; then
     if docker_ok; then
         DOCKER_LINE="\n*Docker smoke-test:* :white_check_mark: PASS"
     else
-        DOCKER_LINE="\n*Docker smoke-test:* :rotating_light: FAIL -- revert: \`sudo aa-complain /etc/apparmor.d/*\`"
+        DOCKER_LINE="\n*Docker smoke-test:* :rotating_light: FAIL -- revert: \`sudo $0 --complain\`"
     fi
-    MESSAGE_TEXT=":shield: *AppArmor: ${LEARNING_DAYS}-day learning complete -- AUTO-ENFORCED on \`${HOSTNAME}\`*\n\n*Profiles enforced:* ${ENFORCED}\n*Kept disabled (would break docker):* ${RUNTIME_PROFILES[*]}${DOCKER_LINE}\n\nVerify:\n\`\`\`\nsudo aa-status | head -20\n\`\`\`\nIf something breaks, revert with:\n\`\`\`\nsudo aa-complain /etc/apparmor.d/*\n\`\`\`"
+    MESSAGE_TEXT=":shield: *AppArmor: ${LEARNING_DAYS}-day learning complete -- AUTO-ENFORCED on \`${HOSTNAME}\`*\n\n*Profiles enforced:* ${ENFORCED}\n*Kept disabled (would break docker):* ${RUNTIME_PROFILES[*]}${DOCKER_LINE}\n\nVerify:\n\`\`\`\nsudo aa-status | head -20\n\`\`\`\nIf something breaks, revert with:\n\`\`\`\nsudo $0 --complain\n\`\`\`"
 else
     PROFILES_COUNT=$(aa-status --count --complaining 2>/dev/null || echo "?")
-    LOG_VIOLATIONS=$(journalctl -t kernel --since "__LEARNING_DAYS__ days ago" 2>/dev/null | grep -c 'apparmor="ALLOWED"' || echo "0")
-    MESSAGE_TEXT=":shield: *AppArmor: ${LEARNING_DAYS}-day learning period is complete*\n\n*Host:* \`${HOSTNAME}\`\n*Profiles in complain mode:* ${PROFILES_COUNT}\n*Logged allowed violations:* ${LOG_VIOLATIONS}\n\nReview learned rules:\n\`\`\`\nsudo aa-logprof\n\`\`\`\nThen enforce everything EXCEPT the disabled container-runtime profiles (they break docker on this build):\n\`\`\`\nfor f in /etc/apparmor.d/*; do [ -f \"\$f\" ] && [ ! -e \"\$DISABLE_DIR/\$(basename \"\$f\")\" ] && sudo aa-enforce \"\$f\"; done\n\`\`\`\nVerify:\n\`\`\`\nsudo aa-status | head -20\n\`\`\`"
+    LOG_VIOLATIONS=$(journalctl -t kernel --since "__LEARNING_DAYS__ days ago" 2>/dev/null | grep -c 'apparmor="ALLOWED"' || true)
+    MESSAGE_TEXT=":shield: *AppArmor: ${LEARNING_DAYS}-day learning period is complete*\n\n*Host:* \`${HOSTNAME}\`\n*Profiles in complain mode:* ${PROFILES_COUNT}\n*Logged allowed violations:* ${LOG_VIOLATIONS}\n\nReview learned rules:\n\`\`\`\nsudo aa-logprof\n\`\`\`\nThen enforce the profiles that learned:\n\`\`\`\nsudo $0 --enforce\n\`\`\`\nVerify:\n\`\`\`\nsudo aa-status | head -20\n\`\`\`"
 fi
 
 curl -s -X POST "$WEBHOOK_URL" \
@@ -415,14 +448,20 @@ logger "AppArmor: learning period notification sent."
 systemctl disable apparmor-enforce.timer 2>/dev/null
 REMIND_SCRIPT
 
-sed -i "s|__WEBHOOK_URL__|${WEBHOOK_URL}|g" "$SCRIPT_PATH"
+sed -i "s|__STATE_DIR__|${STATE_DIR}|g" "$SCRIPT_PATH"
 sed -i "s|__LEARNING_DAYS__|${LEARNING_DAYS}|g" "$SCRIPT_PATH"
 sed -i "s|__AUTO_ENFORCE__|${AUTO_ENFORCE}|g" "$SCRIPT_PATH"
 sed -i "s|__RUNTIME_PROFILES__|${RUNTIME_PROFILES[*]}|g" "$SCRIPT_PATH"
 chmod +x "$SCRIPT_PATH"
 echo "  done."
 
-echo "[4/5] Creating systemd timer (fires in ${LEARNING_DAYS} days)..."
+# A date, not a countdown: a countdown starts again at every boot. Running setup again keeps it.
+DUE="$(sed -n 's/^OnCalendar=//p' "$TIMER_PATH" 2>/dev/null || true)"
+if [[ "$MODE" == "update" || -z "$DUE" || "$(date -d "$DUE" +%s)" -le "$(date +%s)" ]]; then
+    DUE="$(date -d "+${LEARNING_DAYS} days" '+%Y-%m-%d %H:%M:%S')"
+fi
+
+echo "[4/5] Creating systemd timer (fires on $DUE)..."
 cat > "$SERVICE_PATH" << EOF
 [Unit]
 Description=AppArmor learning reminder/enforce (webhook notification)
@@ -439,7 +478,7 @@ cat > "$TIMER_PATH" << EOF
 Description=Trigger AppArmor reminder/enforce after ${LEARNING_DAYS} days
 
 [Timer]
-OnActiveSec=${LEARNING_DAYS}d
+OnCalendar=$DUE
 AccuracySec=1h
 Persistent=true
 
@@ -451,27 +490,32 @@ systemctl daemon-reload
 systemctl enable --now apparmor-enforce.timer
 echo "  done."
 
+LEFT_DAYS=$(( ($(date -d "$DUE" +%s) - $(date +%s) + 86399) / 86400 ))
 echo "[5/5] Sending test message..."
 if [[ "$AUTO_ENFORCE" == "1" ]]; then
-    TEST_TEXT=":white_check_mark: *AppArmor learning mode activated on \`$(hostname)\`.*\n*AUTO-ENFORCE* in ${LEARNING_DAYS} days (except ${RUNTIME_PROFILES[*]})."
+    TEST_TEXT=":white_check_mark: *AppArmor learning mode activated on \`$(hostname)\`* ($COVERED of $TOTAL profile files).\n*AUTO-ENFORCE* in ${LEFT_DAYS} days (except ${RUNTIME_PROFILES[*]})."
 else
-    TEST_TEXT=":white_check_mark: *AppArmor learning mode activated on \`$(hostname)\`.*\nReminder in ${LEARNING_DAYS} days."
+    TEST_TEXT=":white_check_mark: *AppArmor learning mode activated on \`$(hostname)\`* ($COVERED of $TOTAL profile files).\nReminder in ${LEFT_DAYS} days."
 fi
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$WEBHOOK_URL" \
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 -X POST "$WEBHOOK_URL" \
   -H 'Content-Type: application/json' \
-  -d "{\"username\": \"AppArmor Bot\", \"icon_emoji\": \":shield:\", \"text\": \"${TEST_TEXT}\"}")
+  -d "{\"username\": \"AppArmor Bot\", \"icon_emoji\": \":shield:\", \"text\": \"${TEST_TEXT}\"}") || true
 
 if [[ "$HTTP_CODE" == "200" ]]; then
     echo "  webhook test: OK (HTTP $HTTP_CODE)"
 else
-    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- check the URL"
+    echo "  webhook test: FAILED (HTTP $HTTP_CODE) -- the setup is in place, but check the address"
 fi
 echo "  done."
 
 echo ""
-echo "=== AppArmor setup complete ==="
+if [[ $LEARNING_OK -eq 1 ]]; then
+    echo "=== AppArmor setup complete ==="
+else
+    echo "=== AppArmor setup NOT complete: $COVERED of $TOTAL profile files are in learning mode ==="
+fi
 echo ""
-echo "Timer fires on: $(date -d "+${LEARNING_DAYS} days" '+%A %Y-%m-%d %H:%M')"
+echo "Timer fires on: $(date -d "$DUE" '+%A %Y-%m-%d %H:%M')"
 if ls "$DISABLE_DIR"/* >/dev/null 2>&1; then
     echo "Disabled (kept out of complain/enforce to protect docker): $(basename -a "$DISABLE_DIR"/* | tr '\n' ' ')"
 fi
@@ -481,5 +525,6 @@ if [[ "$AUTO_ENFORCE" == "1" ]]; then
     echo "  To cancel: sudo systemctl disable --now apparmor-enforce.timer"
 else
     echo "Mode: REMINDER (manual enforce)"
-    echo "  After the reminder: sudo aa-logprof ; then enforce (the script's message has the exact one-liner)."
+    echo "  After the reminder: sudo aa-logprof ; then: sudo $SCRIPT_PATH --enforce"
 fi
+[[ $LEARNING_OK -eq 1 ]]
