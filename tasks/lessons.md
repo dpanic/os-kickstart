@@ -2,10 +2,20 @@
 
 ## Releases
 
-- **Always use `tooling/release.sh`** for creating releases. Never use `gh release create` manually.
-  - The script handles: version auto-increment, clean tree check, build, test, tag creation, and push.
-  - GitHub Actions picks up the tag and creates the release automatically.
-  - Learned: 2026-03-29 — manually created v1.1.0 instead of using the existing release script.
+- **A push to `main` is the release.** The workflow runs the tests, computes the version, tags and publishes. Never push a tag or run `gh release create` by hand.
+  - A tag pushed by hand gets no release, and `go install ...@latest` would still serve it.
+  - Learned: 2026-12-24 — the old release script pushed tags that the workflow no longer listened to.
+
+## AppArmor Setup
+
+- **`aa-complain` and `aa-enforce` strip `unconfined`.** Never pass them `/etc/apparmor.d/*`: Ubuntu ships empty `unconfined` profiles for browsers and other apps, and enforcing one blocks the app.
+- **One profile that does not parse stops both tools for all files.** Never edit profile headers with `sed`, and compare how many files changed mode with how many should have.
+  - Learned: 2026-12-24 — two broken profiles left the setup half done while it said "complete".
+
+## Module scripts
+
+- **`lib.sh` defines a function `install`.** For coreutils' tool write `command install` or `sudo install`.
+  - Learned: 2026-12-24 — a webhook file meant to be mode 600 came out as 644.
 
 ## AppArmor Monitor
 
