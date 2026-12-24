@@ -2,7 +2,7 @@
 # shellcheck disable=SC2088  # "~" in messages is meant for the reader
 set -euo pipefail
 
-# Install shell tooling: zsh, oh-my-zsh, fzf, starship, direnv, plugins, nvm, fnm, byobu, git
+# Install shell tooling: zsh, oh-my-zsh, fzf, starship, its font, direnv, plugins, nvm, fnm, byobu, git
 # Author: Dusan Panic <dpanic@gmail.com>
 # Replicates a full zsh dev environment from scratch
 # Safe to re-run -- idempotent (skips already-installed components)
@@ -16,7 +16,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$REPO_DIR/lib.sh"
 
-ALL_COMPONENTS=(zsh fzf starship direnv plugins nvm fnm byobu git)
+ALL_COMPONENTS=(zsh fzf starship font direnv plugins nvm fnm byobu git)
 parse_update_flag "$@"
 COMPONENTS=(${_CLEAN_ARGS[@]+"${_CLEAN_ARGS[@]}"})
 if [[ ${#COMPONENTS[@]} -eq 0 ]]; then
@@ -47,6 +47,8 @@ case "${KICKSTART_ID:-}" in
     shell-syntax-hl) PLUGINS=(zsh-syntax-highlighting) ;;
 esac
 plugin_id() { if [[ "$1" == zsh-autosuggestions ]]; then echo shell-autosuggestions; else echo shell-syntax-hl; fi; }
+FONT="JetBrainsMono Nerd Font"
+FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/JetBrainsMonoNerdFont"
 BYOBU_DIR="$HOME/.byobu"
 BYOBU_CONFIGS=(".tmux.conf" ".ctrl-a-workaround" "backend" "color.tmux" "datetime.tmux" "keybindings" "keybindings.tmux" "status")
 # On PATH only through the rc file, so this script would not see an installed fnm.
@@ -218,6 +220,19 @@ if [[ "$UNINSTALL" == true ]]; then
             if [[ -f "$HOME/.config/starship.toml" ]]; then remove_ours "$HOME/.config/starship.toml" "$SCRIPT_DIR/starship.toml"; fi
         fi
         command -v starship &>/dev/null || guard_zshrc 's/^eval "\$\(starship init zsh\)"/command -v starship >\/dev\/null && $&/m'
+    fi
+
+    if want "font"; then
+        echo "[REMOVE] $FONT..."
+        open_record font-nerd
+        if has_record; then
+            drop_tree "$FONT_DIR"
+            # While fc-cache is still there; programs keep a list of the fonts.
+            if is_linux && command -v fc-cache &>/dev/null; then fc-cache || true; fi
+            undo_recorded
+        else
+            skip "the font was not installed by kickstart, left as it is"
+        fi
     fi
 
     if want "direnv"; then
@@ -480,6 +495,61 @@ if want "starship"; then
     else
         install "copying starship.toml"
         put_file "$SCRIPT_DIR/starship.toml" "$HOME/.config/starship.toml" 644
+    fi
+    close_record
+fi
+
+# ── the font with the icons of the starship prompt ────────────────────────────
+if want "font"; then
+    next "$FONT"
+    open_new_record font-nerd
+
+    font_found() {
+        if is_macos; then
+            compgen -G "$HOME/Library/Fonts/JetBrainsMonoNerdFont*" >/dev/null || compgen -G "/Library/Fonts/JetBrainsMonoNerdFont*" >/dev/null
+        else
+            # A folder of that name counts too: without fontconfig nothing else tells, and it may be the user's.
+            [[ -d "$FONT_DIR" || -n "$(fc-list ":family=$FONT" 2>/dev/null)" ]]
+        fi
+    }
+    # font_needs COMMAND PACKAGE: ensure_cmd for a command whose package has another name.
+    font_needs() {
+        if ! command -v "$1" &>/dev/null; then
+            install "installing $2"
+            pkg_install "$2"
+        elif other_record apt "$2" >/dev/null; then
+            record package apt "$2"
+        fi
+    }
+    install_font() {
+        local tag
+        ensure_cmd curl
+        font_needs xz xz-utils
+        font_needs fc-cache fontconfig
+        tag="$(github_latest ryanoasis/nerd-fonts)"
+        github_download ryanoasis/nerd-fonts "$tag" JetBrainsMono.tar.xz SHA-256.txt
+        mkdir "$WORK/font"
+        # One family of the six in there, all of them would be 240 MB.
+        tar -xJf "$WORK/JetBrainsMono.tar.xz" -C "$WORK/font" --wildcards 'JetBrainsMonoNerdFont-*.ttf' OFL.txt
+        record_tree "$FONT_DIR"
+        rm -rf "$FONT_DIR"
+        cp -r "$WORK/font" "$FONT_DIR"
+        fc-cache "$FONT_DIR"
+        echo "  installed: $FONT $tag"
+    }
+
+    if recorded dir "$FONT_DIR" && [[ -d "$FONT_DIR" && "$UPDATE" == true ]]; then
+        update "updating the font"
+        install_font
+    elif is_macos && [[ "$UPDATE" == true ]] && command -v brew &>/dev/null && from_packages font-jetbrains-mono-nerd-font --cask; then
+        update "updating the font via brew"
+        pkg_upgrade font-jetbrains-mono-nerd-font --cask
+    elif font_found; then
+        skip "$FONT already installed"
+    else
+        install "installing $FONT"
+        if is_macos; then cask_install font-jetbrains-mono-nerd-font; else install_font; fi
+        echo "  Still squares instead of icons? Choose \"$FONT\" in the settings of your terminal."
     fi
     close_record
 fi

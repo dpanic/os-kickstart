@@ -6,7 +6,7 @@ need_system; stub systemctl
 apt-get purge -y -qq curl >/dev/null 2>&1; apt-get autoremove --purge -y -qq >/dev/null 2>&1
 for c in curl git gpg unzip zsh; do ! command -v $c || fail "$c is here already"; done
 ITEMS=(shell-zsh:zsh shell-fzf:fzf shell-starship:starship shell-direnv:direnv shell-autosuggestions:plugins
-    shell-syntax-hl:plugins shell-nvm:nvm shell-fnm:fnm shell-byobu:byobu shell-git:git
+    shell-syntax-hl:plugins shell-nvm:nvm shell-fnm:fnm shell-byobu:byobu shell-git:git font-nerd:font
     terminal-ncdu:ncdu terminal-zoxide:zoxide terminal-eza:eza terminal-bat:bat terminal-btop:btop
     browser-chrome:chrome browser-brave:brave app-signal:signal yazi docker go neovim peazip)
 # What packages, git, zsh and Signal's own package write by themselves.
@@ -17,7 +17,7 @@ item() {
     local id="${1%%:*}" component="" script
     shift
     case "$id" in
-        shell-*) script=shell ;;
+        shell-* | font-*) script=shell ;;
         terminal-*) script=terminal ;;
         browser-* | app-*) script=browsers ;;
         *) script="$id" ;;
@@ -37,7 +37,7 @@ done
 all_in() {
     local i
     for i in "$@"; do echo "  $i"; ok item "$i"; done
-    hash -r; for i in zsh starship direnv byobu git-lfs ncdu google-chrome brave-browser signal-desktop yazi docker nvim lazygit peazip zoxide eza batcat btop; do type -P $i >/dev/null || fail "no $i"; done
+    hash -r; for i in zsh starship direnv byobu git-lfs ncdu google-chrome brave-browser signal-desktop yazi docker nvim lazygit peazip zoxide eza batcat btop fc-list; do type -P $i >/dev/null || fail "no $i"; done
     snapshot once; for i in "$@"; do ok item "$i"; lacks "[INSTALL]"; done; snapshot twice; same once twice '\.git/|share/kickstart/'
 }
 none_left() {

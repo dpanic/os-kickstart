@@ -32,6 +32,7 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | zsh + oh-my-zsh | `shell-zsh` | The shell with a ready configuration |
 | fzf | `shell-fzf` | Fuzzy search for files and for the command history |
 | starship prompt | `shell-starship` | A fast prompt |
+| JetBrainsMono Nerd Font | `font-nerd` | A font with the icons that the starship prompt shows |
 | direnv | `shell-direnv` | Loads the environment variables of a folder when you enter it |
 | zsh-autosuggestions | `shell-autosuggestions` | Suggests commands from your history while you type; needs zsh |
 | zsh-syntax-highlighting | `shell-syntax-hl` | Colors a command while you type it, so a mistake shows before you run it; needs zsh |
