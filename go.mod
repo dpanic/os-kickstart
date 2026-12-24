@@ -1,6 +1,6 @@
 module github.com/dpanic/os-kickstart
 
-go 1.26.1
+go 1.26.12
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0
