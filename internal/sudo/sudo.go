@@ -1,49 +1,69 @@
-// Package sudo primes the sudo credential cache once at startup and
-// refreshes it in the background so privileged module scripts do not
-// interrupt the TUI with a mid-run password prompt.
+// Package sudo gets the password for sudo before a run and keeps it valid, because
+// scripts run in the background and can never ask for it themselves.
 package sudo
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 	"os/exec"
 	"time"
 )
 
-// Prime prompts for sudo credentials once (if needed) and starts a
-// keep-alive goroutine that refreshes the cache every minute.
-//
-// The returned cancel function stops the keep-alive and MUST be called
-// by the caller (typically via defer) on shutdown.
-//
-// No-op when:
-//   - the sudo binary is not on PATH (e.g. macOS without sudo);
-//   - the process is already root (sudo -v is a cheap success but we
-//     still start keep-alive so the cache stays warm uniformly);
-//   - the prime call fails (e.g. user cancels). The caller continues —
-//     individual scripts that need sudo will prompt as usual.
-func Prime() (cancel func()) {
-	if _, err := exec.LookPath("sudo"); err != nil {
-		return func() {}
-	}
+var (
+	// ErrMissing means that this machine has no sudo command.
+	ErrMissing = errors.New("sudo is not installed. Install it, then start kickstart again")
+	// ErrRefused means that sudo gave no access.
+	ErrRefused = errors.New("sudo did not accept the password. Check that `sudo -v` works for this user, then start kickstart again")
+	// ErrAlwaysAsks means that sudo does not remember the password.
+	ErrAlwaysAsks = errors.New("sudo asks for the password on every call here, and a script in the background cannot answer. " +
+		"Set timestamp_timeout to 15 with `sudo visudo`, then start kickstart again")
+)
 
-	fmt.Println("Caching sudo credentials so installer can run without interruption...")
-	cmd := exec.Command("sudo", "-v")
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "sudo refresh failed (%v); you may be prompted again later.\n", err)
-		return func() {}
-	}
-
-	ctx, ctxCancel := context.WithCancel(context.Background())
-	go keepAlive(ctx)
-	return ctxCancel
+// Ready reports whether sudo works right now without a password.
+func Ready() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() == nil
 }
 
-func keepAlive(ctx context.Context) {
+// Prompt asks for the password on the terminal. It is a tea.ExecCommand.
+type Prompt struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+}
+
+// SetStdin sets where the password comes from.
+func (p *Prompt) SetStdin(r io.Reader) { p.stdin = r }
+
+// SetStdout sets where the prompt goes.
+func (p *Prompt) SetStdout(w io.Writer) { p.stdout = w }
+
+// SetStderr sets where the messages of sudo go.
+func (p *Prompt) SetStderr(w io.Writer) { p.stderr = w }
+
+// Run asks for the password and checks that sudo then works without one.
+func (p *Prompt) Run() error {
+	if _, err := exec.LookPath("sudo"); err != nil {
+		return ErrMissing
+	}
+	if p.stdout != nil {
+		fmt.Fprintln(p.stdout, "The modules you picked change the system, so sudo needs your password once.")
+	}
+	cmd := exec.Command("sudo", "-v")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = p.stdin, p.stdout, p.stderr
+	if err := cmd.Run(); err != nil {
+		return ErrRefused
+	}
+	if !Ready() {
+		return ErrAlwaysAsks
+	}
+	return nil
+}
+
+// KeepAlive refreshes the sudo credentials every minute until ctx ends.
+func KeepAlive(ctx context.Context) {
 	t := time.NewTicker(60 * time.Second)
 	defer t.Stop()
 	for {
@@ -51,7 +71,7 @@ func keepAlive(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_ = exec.Command("sudo", "-n", "true").Run()
+			Ready()
 		}
 	}
 }
