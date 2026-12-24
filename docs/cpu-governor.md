@@ -1,6 +1,6 @@
 # Kernel CPU governor (Linux)
 
-Pins the CPU for desktop input latency. Skipped on laptop/tablet chassis (types 8, 9, 10, 14, 30–32); override with `KICKSTART_CPU_GOVERNOR=force`.
+Pins the CPU for desktop input latency. Skipped on laptop/tablet chassis (types 8, 9, 10, 14, 30–32). systemd runs the pin, so to have it there as well, put `Environment=KICKSTART_CPU_GOVERNOR=force` under `[Service]` with `sudo systemctl edit` for both `kickstart-cpu-governor.service` and `kickstart-cpu-governor-reapply.service`, then restart the first one.
 
 | Knob | What kickstart does |
 |------|---------------------|
