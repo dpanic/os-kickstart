@@ -10,8 +10,8 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 	"golang.org/x/term"
 )
 

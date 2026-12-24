@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/modules/modulestest"
-	"github.com/dpanic/os-kickstart/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules/modulestest"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
 )
 
 const secret = "https://hooks.example.com/services/s3cr3t"

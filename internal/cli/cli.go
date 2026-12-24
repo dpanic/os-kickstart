@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 const help = `kickstart sets up this machine, and undoes it.

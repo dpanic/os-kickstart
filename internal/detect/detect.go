@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 // State is what this machine says about an item.

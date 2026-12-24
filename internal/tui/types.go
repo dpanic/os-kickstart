@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 // screen represents which TUI screen is active.

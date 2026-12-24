@@ -8,11 +8,11 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/dpanic/os-kickstart/internal/cli"
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/record"
-	"github.com/dpanic/os-kickstart/internal/tui"
+	"github.com/dpanic/os-kickstart/v2/internal/cli"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/tui"
 	"golang.org/x/term"
 )
 
