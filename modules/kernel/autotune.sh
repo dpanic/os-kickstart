@@ -99,7 +99,7 @@ kickstart_autotune_main() {
     [ "$TARGET_MAX" -lt "$MIN_CONNTRACK" ] && TARGET_MAX=$MIN_CONNTRACK
 
     # conntrack_max
-    if ! lsmod | grep -q "^nf_conntrack "; then
+    if ! grep -qs "^nf_conntrack " /proc/modules; then
         modprobe nf_conntrack 2>/dev/null && sleep 1 || true
     fi
     if [ -f "/proc/sys/net/netfilter/nf_conntrack_max" ]; then
