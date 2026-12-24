@@ -2,7 +2,7 @@
 # Regression test for the DENIED noise filters in check.sh.
 # Self-contained: fixtures are real kernel audit lines, no journal needed.
 #
-#   bash modules/apparmor/filters-test.sh
+#   bash tests/apparmor/filters-test.sh
 #
 # Exists because a rejected regex used to be indistinguishable from "everything
 # was noise": `grep -v ... || true` swallowed grep's exit 2, denied_lines went
@@ -11,7 +11,7 @@
 # accepts it, so a pattern that works on one host can blind another.
 
 set -uo pipefail
-SRC="$(dirname "${BASH_SOURCE[0]}")/check.sh"
+SRC="$(dirname "${BASH_SOURCE[0]}")/../../modules/apparmor/check.sh"
 
 # Load drop_noise straight out of check.sh -- sourcing the whole file would run
 # its main body (and exit early on the unreadable root-owned webhook-url).

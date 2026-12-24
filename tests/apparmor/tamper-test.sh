@@ -2,7 +2,7 @@
 # Regression test for the profile-state (tamper) diff in check.sh.
 # Self-contained: synthetic aa-status --json snapshots, no root or aa-status.
 #
-#   bash modules/apparmor/tamper-test.sh
+#   bash tests/apparmor/tamper-test.sh
 #
 # Exists because libvirt loads libvirt-<uuid> (and //passt) on every VM start
 # and unloads it on every stop, and the monitor paged "profile state changed"
@@ -10,7 +10,7 @@
 # change to a real profile, must still alert.
 
 set -uo pipefail
-SRC="$(dirname "${BASH_SOURCE[0]}")/check.sh"
+SRC="$(dirname "${BASH_SOURCE[0]}")/../../modules/apparmor/check.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

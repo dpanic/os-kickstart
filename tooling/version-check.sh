@@ -1,9 +1,9 @@
 #!/bin/bash
 set -uo pipefail
 
-# AppArmor release watcher -- checked on a 30-day timer.
+# AppArmor release watcher -- checked on a 30-day timer. Installed by version-watch.sh.
 #
-# Two things are watched, both of which have bitten this fleet:
+# Two things are watched, both of which have caused trouble before:
 #
 #   1. A non-prerelease apparmor becoming available. The shipped
 #      5.0.0~beta1 generates the allow-everything naming stubs with
@@ -165,7 +165,7 @@ if [[ -n "$staged" ]]; then
     alert_once staged "$staged" \
         "AppArmor non-beta staged in -proposed" default "package,eyes" \
 "A non-prerelease apparmor exists upstream but is not installable here yet
-(not in the LAN mirror, and -proposed is a staging pocket).
+(not in this machine's package sources, and -proposed is a staging pocket).
 
 Installed: $INSTALLED (prerelease)
 Staged:
