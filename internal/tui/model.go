@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/dpanic/os-kickstart/internal/detect"
 	"github.com/dpanic/os-kickstart/internal/modules"
 	"github.com/dpanic/os-kickstart/internal/sudo"
 )
@@ -14,10 +15,9 @@ import (
 // Config holds parameters passed from main.go.
 type Config struct {
 	Assets  fs.FS
+	Modules []modules.Module // the items on the menu
 	Version string
 	Commit  string
-
-	modules []modules.Module // instead of the registry, for tests
 }
 
 // Model is the root Bubble Tea model.
@@ -47,14 +47,10 @@ type Model struct {
 
 // New creates a new root Model.
 func New(cfg Config) Model {
-	mods := cfg.modules
-	if mods == nil {
-		mods = modules.ForMachine(runtime.GOOS, runtime.GOARCH)
-	}
 	return Model{
 		config: cfg,
 		screen: screenMenu,
-		menu:   newMenuModel(mods),
+		menu:   newMenuModel(cfg.Modules),
 		mode:   newModeModel(),
 		job:    newJob(),
 	}
@@ -115,8 +111,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case selectedModeMsg:
 		m.selectedMode = msg.mode
-		showUserInfo := modules.NeedsUserInfo(m.selectedModules)
-		showWebhook := modules.NeedsWebhook(m.selectedModules)
+		showUserInfo := modules.AnyNeeds(m.selectedModules, modules.InputGitIdentity)
+		showWebhook := modules.AnyNeeds(m.selectedModules, modules.InputWebhook)
 		if msg.mode == modeUninstall || !showUserInfo && !showWebhook {
 			return m.askToConfirm()
 		}
@@ -172,7 +168,7 @@ func (m Model) askToConfirm() (tea.Model, tea.Cmd) {
 func (m Model) sudoModules() []string {
 	var names []string
 	for _, mod := range m.selectedModules {
-		if mod.AsksSudo(runtime.GOOS, m.selectedMode == modeUninstall, isInstalled) {
+		if mod.AsksSudo(runtime.GOOS, m.selectedMode == modeUninstall, detect.Found) {
 			names = append(names, mod.Label)
 		}
 	}

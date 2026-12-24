@@ -1,0 +1,14 @@
+[
+  {
+    "id": "sshd",
+    "order": 120,
+    "script": "sshd/setup.sh",
+    "label": "SSH ▸ sshd hardening",
+    "description": "disables password auth",
+    "readme": "Login by key only. It refuses to start when no account has a key that works",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "file": "/etc/ssh/sshd_config.d/00-kickstart.conf" }
+  }
+]

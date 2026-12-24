@@ -1,0 +1,20 @@
+[
+  {
+    "id": "yazi",
+    "order": 240,
+    "script": "yazi/install.sh",
+    "label": "Yazi",
+    "description": "terminal file manager",
+    "readme": "A terminal file manager",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "all",
+    "installed": { "cmd": "yazi" },
+    "update": {
+      "command": ["yazi", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:sxyazi/yazi"
+    }
+  }
+]

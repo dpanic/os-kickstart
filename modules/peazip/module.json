@@ -1,0 +1,21 @@
+[
+  {
+    "id": "peazip",
+    "order": 310,
+    "script": "peazip/install.sh",
+    "label": "PeaZip",
+    "description": "archive manager (200+ formats)",
+    "readme": "An archive manager, from its GitHub releases",
+    "category": "installation",
+    "subsection": "Browsers & Apps",
+    "os": "linux",
+    "arch": "amd64",
+    "sudo": "linux",
+    "installed": { "cmd": "peazip" },
+    "update": {
+      "command": ["dpkg-query", "-W", "-f=${Version}", "peazip"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:peazip/PeaZip"
+    }
+  }
+]

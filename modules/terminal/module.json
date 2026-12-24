@@ -1,0 +1,16 @@
+[
+  {
+    "id": "terminal-ncdu",
+    "order": 230,
+    "script": "terminal/install.sh",
+    "component": "ncdu",
+    "label": "ncdu",
+    "description": "disk analyzer",
+    "readme": "A viewer of what fills the disk",
+    "category": "installation",
+    "subsection": "Terminal",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "ncdu" }
+  }
+]

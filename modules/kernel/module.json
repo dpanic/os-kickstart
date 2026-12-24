@@ -1,0 +1,84 @@
+[
+  {
+    "id": "kernel-sysctl",
+    "order": 60,
+    "script": "kernel/optimize.sh",
+    "component": "sysctl",
+    "label": "Kernel ▸ sysctl.d",
+    "description": "network, memory, conntrack tuning",
+    "readme": "Network, memory and connection tracking values",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": {
+      "grep": { "file": "/etc/sysctl.d/90-kickstart.conf", "text": "bbr" }
+    }
+  },
+  {
+    "id": "kernel-ipv6",
+    "order": 70,
+    "script": "kernel/optimize.sh",
+    "component": "ipv6",
+    "label": "Kernel ▸ disable IPv6",
+    "description": "turns IPv6 off for the whole machine",
+    "readme": "Turns IPv6 off for the whole machine",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "file": "/etc/sysctl.d/91-kickstart-no-ipv6.conf" }
+  },
+  {
+    "id": "kernel-limits",
+    "order": 80,
+    "script": "kernel/optimize.sh",
+    "component": "limits",
+    "label": "Kernel ▸ limits",
+    "description": "file descriptor & process limits",
+    "readme": "Higher limits for open files and processes",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": {
+      "grep": { "file": "/etc/security/limits.conf", "text": "2097152" }
+    }
+  },
+  {
+    "id": "kernel-scheduler",
+    "order": 90,
+    "script": "kernel/optimize.sh",
+    "component": "scheduler",
+    "label": "Kernel ▸ I/O scheduler",
+    "description": "none (SSD/NVMe)",
+    "readme": "`none` for SSD and NVMe disks; spinning disks keep theirs",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "file": "/etc/udev/rules.d/60-scheduler.rules" }
+  },
+  {
+    "id": "kernel-autotune",
+    "order": 100,
+    "script": "kernel/optimize.sh",
+    "component": "autotune",
+    "label": "Kernel ▸ autotune",
+    "description": "RAM-based autotune service",
+    "readme": "Sizes some of the limits by the RAM at every boot",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "file": "/etc/systemd/system/autotune.service" }
+  },
+  {
+    "id": "kernel-cpufreq",
+    "order": 110,
+    "script": "kernel/optimize.sh",
+    "component": "cpufreq",
+    "label": "Kernel ▸ CPU governor",
+    "description": "performance pin, pre-boost cap, user RTTIME",
+    "readme": "Steady clock without boost for less input lag; [how it works](docs/cpu-governor.md)",
+    "category": "optimization",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "file": "/etc/systemd/system/kickstart-cpu-governor.service" }
+  }
+]

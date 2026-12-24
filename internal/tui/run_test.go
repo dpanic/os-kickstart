@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,7 +74,7 @@ func newSession(t *testing.T, scripts map[string]string, extra func(*modules.Mod
 		}
 		mods = append(mods, m)
 	}
-	return s, Config{Assets: assets, modules: mods}
+	return s, Config{Assets: assets, Modules: mods}
 }
 
 func (s *session) start(cfg Config) *session {
@@ -254,7 +253,7 @@ func TestRun_StopsTheScriptFirst(t *testing.T) {
 
 func TestRun_NamesTheModulesOfAFailedScript(t *testing.T) {
 	s := startSession(t, map[string]string{"one": "echo \"$@\" >$M/args; exit 1", "two": "true"}, func(m *modules.Module) {
-		m.Script, m.Components = "one/run.sh", []string{m.ID}
+		m.Script, m.Component = "one/run.sh", m.ID
 	})
 	s.pickAll()
 	s.see("modules: Module one, Module two")
@@ -267,6 +266,7 @@ func TestRun_NamesTheModulesOfAFailedScript(t *testing.T) {
 }
 
 func TestRun_UninstallNeedsNoWebhook(t *testing.T) {
+	all := shipped(t)
 	s := &session{t: t, dir: t.TempDir(), tmp: t.TempDir(), code: make(chan int, 1)}
 	t.Setenv("M", s.dir)
 	t.Setenv("TMPDIR", s.tmp)
@@ -274,13 +274,13 @@ func TestRun_UninstallNeedsNoWebhook(t *testing.T) {
 	fakeSudo(t, `[ "$1" = -n ] && shift; exec "$@"`)
 	assets := fstest.MapFS{}
 	var mods []modules.Module
-	for _, m := range modules.AllModules() {
-		if modules.NeedsWebhook([]modules.Module{m}) {
+	for _, m := range all {
+		if modules.AnyNeeds([]modules.Module{m}, modules.InputWebhook) {
 			mods = append(mods, m)
 			assets["modules/"+m.Script] = &fstest.MapFile{Data: []byte("#!/bin/bash\necho \"args:$*\" >$M/" + m.ID)}
 		}
 	}
-	s.start(Config{Assets: assets, modules: mods})
+	s.start(Config{Assets: assets, Modules: mods})
 	s.see("AppArmor Setup")
 	s.press(keyDown)
 	s.press("\x01\r")
@@ -315,7 +315,7 @@ func fakeSudo(t *testing.T, body string) {
 
 func TestRun_Sudo(t *testing.T) {
 	const run = "echo ran >$M/ran"
-	callsSudo := func(m *modules.Module) { m.CallsSudo = "all" }
+	callsSudo := func(m *modules.Module) { m.Sudo = "all" }
 
 	t.Run("asked before the run, not before the menu", func(t *testing.T) {
 		fakeSudo(t, `echo "$*" >>$M/sudo; [ "$1" = -v ] && touch $M/primed; [ -e $M/primed ]`)
@@ -395,8 +395,8 @@ func update(t *testing.T, m Model, msg tea.Msg) Model {
 func TestModel_ConfirmShowsTheChosenMode(t *testing.T) {
 	t.Parallel()
 	for i, want := range []string{"install", "update", "uninstall"} {
-		m := New(Config{modules: []modules.Module{{ID: "x", Label: "Module x"}}})
-		m.selectedModules = m.config.modules
+		m := New(Config{Modules: []modules.Module{{ID: "x", Label: "Module x"}}})
+		m.selectedModules = m.config.Modules
 		m.screen = screenMode
 		m.mode.cursor = i
 		if view := update(t, m, key("enter")).View(); !strings.Contains(view, "in "+want+" mode?") || !strings.Contains(view, "Module x") {
@@ -450,12 +450,5 @@ func TestTruncate_CutsCharactersNotBytes(t *testing.T) {
 	}
 	if got := truncate(strings.Repeat("š", 80), 80); got != strings.Repeat("š", 80) {
 		t.Errorf("a line that fits was cut: %q", got)
-	}
-}
-
-func TestNew_OffersOnlyWhatRunsHere(t *testing.T) {
-	t.Parallel()
-	if got, want := len(New(Config{}).menu.allMods), len(modules.ForMachine(runtime.GOOS, runtime.GOARCH)); got != want {
-		t.Errorf("%d modules on the menu, want %d", got, want)
 	}
 }

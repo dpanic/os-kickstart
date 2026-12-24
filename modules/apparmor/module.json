@@ -1,0 +1,28 @@
+[
+  {
+    "id": "apparmor",
+    "order": 30,
+    "script": "apparmor/setup.sh",
+    "label": "AppArmor Setup",
+    "description": "learning mode with Slack reminder",
+    "readme": "Puts the enforcing profiles into learning mode and reminds you on Slack after 30 days",
+    "category": "optimization",
+    "os": "linux",
+    "root": true,
+    "inputs": ["webhook"],
+    "installed": { "file": "/etc/systemd/system/apparmor-enforce.timer" }
+  },
+  {
+    "id": "apparmor-monitor",
+    "order": 40,
+    "script": "apparmor/monitor.sh",
+    "label": "AppArmor Monitor",
+    "description": "continuous violation alerts via Slack",
+    "readme": "A Slack message for blocked actions and changed profiles",
+    "category": "optimization",
+    "os": "linux",
+    "root": true,
+    "inputs": ["webhook"],
+    "installed": { "file": "/etc/systemd/system/apparmor-monitor.timer" }
+  }
+]

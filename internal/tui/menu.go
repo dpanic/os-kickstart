@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/dpanic/os-kickstart/internal/detect"
 	"github.com/dpanic/os-kickstart/internal/modules"
 	"golang.org/x/term"
 )
@@ -48,7 +50,7 @@ func newMenuModel(mods []modules.Module) menuModel {
 
 	items = append(items, menuItem{separator: true, label: ""}) // spacer
 	items = append(items, menuItem{separator: true, label: "Installations"})
-	for _, sub := range modules.InstallSubsections() {
+	for _, sub := range modules.Subsections(mods) {
 		hasItems := false
 		for _, m := range mods {
 			if m.Category == "installation" && m.Subsection == sub {
@@ -80,9 +82,7 @@ func newMenuModel(mods []modules.Module) menuModel {
 		if items[i].separator {
 			continue
 		}
-		if isApplied(items[i].module) {
-			items[i].Status = "[installed]"
-		}
+		items[i].Status = statusText(detect.State{Installed: detect.Applied(items[i].module)})
 	}
 
 	s := spinner.New()
@@ -99,24 +99,25 @@ func newMenuModel(mods []modules.Module) menuModel {
 	}
 }
 
-// isApplied reports whether the module left its trace on this machine.
-func isApplied(mod modules.Module) bool {
+// checksDoneMsg carries the state of all items, in the order of allMods.
+type checksDoneMsg struct{ states []detect.State }
+
+func statusText(st detect.State) string {
 	switch {
-	case mod.InstalledCmd != "":
-		return isInstalled(mod.InstalledCmd)
-	case mod.InstalledCheck != "":
-		_, err := os.Stat(os.ExpandEnv(mod.InstalledCheck))
-		return err == nil
-	case mod.InstalledGrepFile != "":
-		path, pattern, _ := strings.Cut(mod.InstalledGrepFile, ":")
-		data, err := os.ReadFile(os.ExpandEnv(path))
-		return err == nil && strings.Contains(string(data), pattern)
+	case st.Latest != "":
+		return fmt.Sprintf("[update %s → %s]", st.Version, st.Latest)
+	case st.Version != "":
+		return fmt.Sprintf("[installed %s]", st.Version)
+	case st.Installed:
+		return "[installed]"
 	}
-	return false
+	return ""
 }
 
 func (m menuModel) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, runUpdateChecks(m.allMods))
+	return tea.Batch(m.spinner.Tick, func() tea.Msg {
+		return checksDoneMsg{states: detect.All(context.Background(), m.allMods)}
+	})
 }
 
 func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
@@ -128,24 +129,12 @@ func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
 			return m, cmd
 		}
 
-	case updateCheckDoneMsg:
+	case checksDoneMsg:
 		m.checksRan = true
-		for _, r := range msg.results {
-			if r.status == "" {
-				continue
-			}
+		for at, st := range msg.states {
 			for i := range m.items {
-				if !m.items[i].separator && m.items[i].module.ID == r.moduleID {
-					current := m.items[i].Status
-					// Only upgrade: update > installed+ver > installed > empty
-					if strings.HasPrefix(r.status, "[update") {
-						m.items[i].Status = r.status
-					} else if strings.Contains(r.status, " ") && !strings.Contains(current, " ") {
-						// New has version, current doesn't
-						m.items[i].Status = r.status
-					} else if current == "" {
-						m.items[i].Status = r.status
-					}
+				if !m.items[i].separator && m.items[i].module.ID == m.allMods[at].ID {
+					m.items[i].Status = statusText(st)
 				}
 			}
 		}

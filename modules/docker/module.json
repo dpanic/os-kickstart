@@ -1,0 +1,15 @@
+[
+  {
+    "id": "docker",
+    "order": 250,
+    "script": "docker/install.sh",
+    "label": "Docker",
+    "description": "engine, compose, buildx, daemon config",
+    "readme": "Engine, Compose, BuildX and a daemon configuration",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "all",
+    "installed": { "cmd": "docker" }
+  }
+]

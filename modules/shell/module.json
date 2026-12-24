@@ -1,0 +1,154 @@
+[
+  {
+    "id": "shell-zsh",
+    "order": 130,
+    "script": "shell/install.sh",
+    "component": "zsh",
+    "label": "zsh + oh-my-zsh",
+    "readme": "The shell with a ready configuration",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "zsh" }
+  },
+  {
+    "id": "shell-fzf",
+    "order": 140,
+    "script": "shell/install.sh",
+    "component": "fzf",
+    "label": "fzf",
+    "description": "fuzzy finder",
+    "readme": "Fuzzy search for files and for the command history",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["git", "curl"],
+    "installed": { "cmd": "fzf" },
+    "update": {
+      "command": ["fzf", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:junegunn/fzf"
+    }
+  },
+  {
+    "id": "shell-starship",
+    "order": 150,
+    "script": "shell/install.sh",
+    "component": "starship",
+    "label": "starship prompt",
+    "readme": "A fast prompt",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudo": "all",
+    "installed": { "cmd": "starship" },
+    "update": {
+      "command": ["starship", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:starship/starship"
+    }
+  },
+  {
+    "id": "shell-direnv",
+    "order": 160,
+    "script": "shell/install.sh",
+    "component": "direnv",
+    "label": "direnv",
+    "readme": "Loads the environment variables of a folder when you enter it",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "direnv" }
+  },
+  {
+    "id": "shell-autosuggestions",
+    "order": 170,
+    "script": "shell/install.sh",
+    "component": "plugins",
+    "label": "zsh-autosuggestions",
+    "readme": "Suggests commands from your history; comes together with zsh-syntax-highlighting",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["git", "curl"],
+    "installed": { "file": "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions" }
+  },
+  {
+    "id": "shell-syntax-hl",
+    "order": 180,
+    "script": "shell/install.sh",
+    "component": "plugins",
+    "label": "zsh-syntax-highlighting",
+    "readme": "Colors a command while you type it; comes together with zsh-autosuggestions",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["git", "curl"],
+    "installed": { "file": "$HOME/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting" }
+  },
+  {
+    "id": "shell-nvm",
+    "order": 190,
+    "script": "shell/install.sh",
+    "component": "nvm",
+    "label": "nvm",
+    "description": "Node version manager",
+    "readme": "A Node.js version manager; take this one or fnm",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["git", "curl"],
+    "installed": { "file": "$HOME/.nvm/nvm.sh" }
+  },
+  {
+    "id": "shell-fnm",
+    "order": 200,
+    "script": "shell/install.sh",
+    "component": "fnm",
+    "label": "fnm",
+    "description": "Fast Node Manager",
+    "readme": "A Node.js version manager; take this one or nvm",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudoUnlessFound": ["curl", "unzip"],
+    "installed": { "cmd": "fnm" },
+    "update": {
+      "command": ["fnm", "--version"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:Schniz/fnm"
+    }
+  },
+  {
+    "id": "shell-git",
+    "order": 210,
+    "script": "shell/install.sh",
+    "component": "git",
+    "label": "git config",
+    "description": "LFS, GitHub over SSH when your key works",
+    "readme": "LFS, GitHub over SSH when your key works, a configuration template",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "all",
+    "sudo": "linux",
+    "inputs": ["git-identity"],
+    "installed": {
+      "grep": { "file": "$HOME/.gitconfig", "text": "\tmaxRequestBuffer = 200M\n\n[https]\n\tpostBuffer = 524288000\n" }
+    }
+  },
+  {
+    "id": "shell-byobu",
+    "order": 220,
+    "script": "shell/install.sh",
+    "component": "byobu",
+    "label": "byobu + tmux",
+    "readme": "A terminal multiplexer with mouse support",
+    "category": "installation",
+    "subsection": "Shell",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "cmd": "byobu" }
+  }
+]

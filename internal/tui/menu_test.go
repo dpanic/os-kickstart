@@ -2,11 +2,12 @@ package tui
 
 import (
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/dpanic/os-kickstart/internal/detect"
 	"github.com/dpanic/os-kickstart/internal/modules"
 )
 
@@ -30,9 +31,20 @@ func key(s string) tea.KeyMsg {
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
 
+// shipped returns the items that Linux on amd64 gets.
+func shipped(t *testing.T) []modules.Module {
+	t.Helper()
+	all, err := modules.Load(os.DirFS("../.."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return modules.ForMachine(all, "linux", "amd64")
+}
+
 // menuAfter returns the Linux menu after typing filter and then pressing keys.
-func menuAfter(filter string, keys ...string) menuModel {
-	m := newMenuModel(modules.ForOS("linux"))
+func menuAfter(t *testing.T, filter string, keys ...string) menuModel {
+	t.Helper()
+	m := newMenuModel(shipped(t))
 	m, _ = m.Update(key("/"))
 	for _, r := range filter {
 		m, _ = m.Update(key(string(r)))
@@ -72,7 +84,7 @@ func TestMenu_KeysActOnlyOnTheFilteredRows(t *testing.T) {
 		{"no such module", "down,space", ""},
 	} {
 		keys := strings.Split(strings.ReplaceAll(tc.keys, "space", " "), ",")
-		if got := ids(menuAfter(tc.filter, keys...).getSelected()); got != tc.want {
+		if got := ids(menuAfter(t, tc.filter, keys...).getSelected()); got != tc.want {
 			t.Errorf("filter %q, keys %s: selected %q, want %q", tc.filter, tc.keys, got, tc.want)
 		}
 	}
@@ -80,7 +92,7 @@ func TestMenu_KeysActOnlyOnTheFilteredRows(t *testing.T) {
 
 func TestMenu_CtrlAKeepsWhatTheFilterHides(t *testing.T) {
 	t.Parallel()
-	m := menuAfter("neovim", "ctrl+a", "esc", "/", "z", "s", "h", "enter", "ctrl+a", "ctrl+a")
+	m := menuAfter(t, "neovim", "ctrl+a", "esc", "/", "z", "s", "h", "enter", "ctrl+a", "ctrl+a")
 	if got := ids(m.getSelected()); got != "neovim" {
 		t.Errorf("selected %q, want neovim", got)
 	}
@@ -88,7 +100,7 @@ func TestMenu_CtrlAKeepsWhatTheFilterHides(t *testing.T) {
 
 func TestMenu_FilterWithoutAMatch(t *testing.T) {
 	t.Parallel()
-	view := menuAfter("no such module").View()
+	view := menuAfter(t, "no such module").View()
 	if !strings.Contains(view, `No module matches "no such module"`) {
 		t.Error("the screen does not say that nothing matches")
 	}
@@ -99,7 +111,7 @@ func TestMenu_FilterWithoutAMatch(t *testing.T) {
 
 func TestMenu_CursorStaysOnScreen(t *testing.T) {
 	t.Parallel()
-	m := menuAfter("", "up") // around the start, to the last module
+	m := menuAfter(t, "", "up") // around the start, to the last module
 	last := m.items[m.cursor].module.Label
 	if !strings.Contains(m.View(), last) {
 		t.Errorf("%s has the cursor but is not on the screen", last)
@@ -112,31 +124,22 @@ func TestMenu_CursorStaysOnScreen(t *testing.T) {
 	}
 }
 
-func TestIsApplied(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	template, err := os.ReadFile("../../modules/shell/gitconfig.template")
-	if err != nil {
-		t.Fatal(err)
+func TestMenu_ShowsTheState(t *testing.T) {
+	t.Parallel()
+	mods := []modules.Module{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	for i := range mods {
+		mods[i].Category = "optimization"
 	}
-	var git modules.Module
-	for _, m := range modules.AllModules() {
-		if m.ID == "shell-git" {
-			git = m
+	m, _ := newMenuModel(mods).Update(checksDoneMsg{states: []detect.State{
+		{Installed: true, Version: "1.2.3", Latest: "1.3.0"}, {Installed: true, Version: "1.2.3"}, {Installed: true}, {},
+	}})
+	var got []string
+	for _, item := range m.items {
+		if !item.separator {
+			got = append(got, item.Status)
 		}
 	}
-	for name, tc := range map[string]struct {
-		config string
-		want   bool
-	}{
-		"the user's own": {"[user]\n\tname = A\n[http]\n\tpostBuffer = 1048576000\n", false},
-		"the template":   {string(template), true},
-	} {
-		if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(tc.config), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := isApplied(git); got != tc.want {
-			t.Errorf("%s: applied = %v, want %v", name, got, tc.want)
-		}
+	if want := []string{"[update 1.2.3 → 1.3.0]", "[installed 1.2.3]", "[installed]", ""}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

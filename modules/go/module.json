@@ -1,0 +1,20 @@
+[
+  {
+    "id": "go",
+    "order": 260,
+    "script": "go/install.sh",
+    "label": "Go",
+    "description": "programming language from go.dev",
+    "readme": "The latest version from go.dev",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "all",
+    "installed": { "cmd": "go" },
+    "update": {
+      "command": ["go", "version"],
+      "pattern": "go(\\d+\\.\\d+\\.\\d+)",
+      "source": "go.dev"
+    }
+  }
+]

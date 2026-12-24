@@ -17,17 +17,6 @@ const (
 	maxOutputWidth = 80
 )
 
-// scriptNeedsWebhookArg reports whether the module script takes the
-// webhook URL as its first positional argument. Keep in sync with
-// modules.NeedsWebhook in internal/modules/registry.go.
-func scriptNeedsWebhookArg(script string) bool {
-	switch script {
-	case "apparmor/setup.sh", "apparmor/monitor.sh", "usb/monitor.sh":
-		return true
-	}
-	return false
-}
-
 type executorModel struct {
 	groups   []modules.ScriptGroup
 	results  []scriptResult
@@ -185,11 +174,11 @@ func (m executorModel) runCurrent() tea.Cmd {
 		Mode:       m.mode.Flag(),
 		Env:        m.env,
 		LogDir:     j.logDir,
-		Sudo:       g.NeedsSudo,
+		Sudo:       g.Root,
 		OnLine:     func(line string) { j.send(scriptOutputMsg{module: g.Script, line: line}) },
 	}
 	// Webhook-requiring scripts: URL is passed as the first positional arg.
-	if scriptNeedsWebhookArg(g.Script) && m.webhookURL != "" && m.mode != modeUninstall {
+	if g.Webhook && m.webhookURL != "" && m.mode != modeUninstall {
 		params.Components = []string{m.webhookURL}
 	}
 

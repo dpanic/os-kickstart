@@ -1,0 +1,20 @@
+[
+  {
+    "id": "neovim",
+    "order": 270,
+    "script": "neovim/install.sh",
+    "label": "Neovim + LazyVim",
+    "description": "editor with IDE features",
+    "readme": "An editor set up like an IDE, with ripgrep, fd and lazygit",
+    "category": "installation",
+    "subsection": "Dev Tools",
+    "os": "all",
+    "sudo": "linux",
+    "installed": { "cmd": "nvim" },
+    "update": {
+      "command": ["nvim", "--version"],
+      "pattern": "v(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:neovim/neovim"
+    }
+  }
+]

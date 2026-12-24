@@ -4,9 +4,11 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strings"
 
+	"github.com/dpanic/os-kickstart/internal/modules"
 	"github.com/dpanic/os-kickstart/internal/tui"
 )
 
@@ -25,8 +27,14 @@ func main() {
 		fmt.Printf("kickstart %s (%s)\n", version, commit)
 		return
 	}
+	all, err := modules.Load(assets)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 	os.Exit(tui.Run(tui.Config{
 		Assets:  assets,
+		Modules: modules.ForMachine(all, runtime.GOOS, runtime.GOARCH),
 		Version: version,
 		Commit:  commit,
 	}, os.Stdout))

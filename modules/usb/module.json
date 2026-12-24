@@ -1,0 +1,15 @@
+[
+  {
+    "id": "usb-monitor",
+    "order": 50,
+    "script": "usb/monitor.sh",
+    "label": "USB Monitor",
+    "description": "alert on new USB device insertions via webhook",
+    "readme": "A Slack message when an unknown USB device is plugged in",
+    "category": "optimization",
+    "os": "linux",
+    "root": true,
+    "inputs": ["webhook"],
+    "installed": { "file": "/etc/udev/rules.d/99-usb-monitor.rules" }
+  }
+]

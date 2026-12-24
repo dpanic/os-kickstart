@@ -1,0 +1,12 @@
+[
+  {
+    "id": "nautilus",
+    "order": 20,
+    "script": "nautilus/optimize.sh",
+    "label": "Nautilus Optimize",
+    "description": "restrict Tracker, limit thumbnails",
+    "readme": "Less file indexing, a limit for thumbnails",
+    "category": "optimization",
+    "os": "linux"
+  }
+]

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "browser-chrome",
+    "order": 280,
+    "script": "browsers/install.sh",
+    "component": "chrome",
+    "label": "Google Chrome",
+    "readme": "The browser, from Google",
+    "category": "installation",
+    "subsection": "Browsers & Apps",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "cmd": "google-chrome" }
+  },
+  {
+    "id": "browser-brave",
+    "order": 290,
+    "script": "browsers/install.sh",
+    "component": "brave",
+    "label": "Brave",
+    "readme": "The browser, from the Brave repository",
+    "category": "installation",
+    "subsection": "Browsers & Apps",
+    "os": "linux",
+    "sudo": "linux",
+    "installed": { "cmd": "brave-browser" }
+  },
+  {
+    "id": "app-signal",
+    "order": 300,
+    "script": "browsers/install.sh",
+    "component": "signal",
+    "label": "Signal Desktop",
+    "readme": "The messenger, from the Signal repository",
+    "category": "installation",
+    "subsection": "Browsers & Apps",
+    "os": "linux",
+    "arch": "amd64",
+    "sudo": "linux",
+    "installed": { "cmd": "signal-desktop" },
+    "update": {
+      "command": ["dpkg-query", "-W", "-f=${Version}", "signal-desktop"],
+      "pattern": "(\\d+\\.\\d+\\.\\d+)",
+      "source": "github:signalapp/Signal-Desktop"
+    }
+  }
+]

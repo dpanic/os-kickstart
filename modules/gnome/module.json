@@ -1,0 +1,13 @@
+[
+  {
+    "id": "gnome",
+    "order": 10,
+    "script": "gnome/optimize.sh",
+    "label": "GNOME Optimize",
+    "description": "disable animations, sounds, hot corners, flat mouse, faster repeat, desktop out of swap",
+    "readme": "No animations, sounds or hot corners, flat mouse acceleration, faster key repeat, and the desktop comes first for memory and CPU",
+    "category": "optimization",
+    "os": "linux",
+    "installed": { "file": "$HOME/.config/systemd/user/session.slice.d/10-kickstart-desktop.conf" }
+  }
+]
