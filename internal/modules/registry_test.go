@@ -203,6 +203,20 @@ func TestInstalledTrace_ComesFromTheScript(t *testing.T) {
 	}
 }
 
+func TestKernelIPv6(t *testing.T) {
+	t.Parallel()
+	m := byID(t, "kernel-ipv6")
+	if m.OS != "linux" || m.Script != "kernel/optimize.sh" || !slices.Equal(m.Components, []string{"ipv6"}) {
+		t.Errorf("wrong entry: %+v", m)
+	}
+	if m.Label != "Kernel ▸ disable IPv6" || !strings.Contains(m.Description, "turns IPv6 off for the whole machine") {
+		t.Errorf("the menu does not say what it does: %q, %q", m.Label, m.Description)
+	}
+	if m.InstalledCheck != "/etc/sysctl.d/91-kickstart-no-ipv6.conf" {
+		t.Errorf("InstalledCheck = %q", m.InstalledCheck)
+	}
+}
+
 func TestForMachine_HidesModulesWithoutABuild(t *testing.T) {
 	t.Parallel()
 	has := func(mods []modules.Module, id string) bool {
