@@ -75,5 +75,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # run.sh takes v1.11.0 from its tag
 
-      - name: Run the module scripts in containers
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Run the module scripts and the program in containers
         run: tests/container/run.sh ${{ matrix.ubuntu }}
