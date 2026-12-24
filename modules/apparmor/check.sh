@@ -338,7 +338,7 @@ check_tamper() {
 
     local diff_output
     diff_output=$(echo "$current_json" | python3 -c "
-import json, sys, fnmatch
+import json, sys, fnmatch, re
 
 baseline = json.load(open('$baseline_file'))
 current = json.load(sys.stdin)
@@ -362,6 +362,18 @@ def ignored(name):
         return True
     return any(fnmatch.fnmatch(name, pat) for pat in ignore_patterns)
 
+# libvirt loads libvirt-<domain-uuid> (plus children like //passt) when a VM
+# starts and unloads it when the VM stops, so its presence follows the VM
+# lifecycle, not tampering. Only add/remove is skipped; a mode switch on it
+# still alerts, and its DENIED lines still alert in check_violations.
+LIBVIRT_VM = re.compile(r'libvirt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(//.+)?')
+
+def vm_lifecycle(name):
+    return LIBVIRT_VM.fullmatch(name) is not None
+
+def persistent(names):
+    return {n for n in names if not vm_lifecycle(n)}
+
 bp = baseline.get('profiles', {})
 cp = current.get('profiles', {})
 
@@ -370,10 +382,10 @@ b_complain = {k for k, v in bp.items() if v == 'complain' and not ignored(k)}
 c_enforce = {k for k, v in cp.items() if v == 'enforce' and not ignored(k)}
 c_complain = {k for k, v in cp.items() if v == 'complain' and not ignored(k)}
 
-added_enforce = sorted(c_enforce - b_enforce)
-removed_enforce = sorted(b_enforce - c_enforce)
-added_complain = sorted(c_complain - b_complain)
-removed_complain = sorted(b_complain - c_complain)
+added_enforce = sorted(persistent(c_enforce - b_enforce))
+removed_enforce = sorted(persistent(b_enforce - c_enforce))
+added_complain = sorted(persistent(c_complain - b_complain))
+removed_complain = sorted(persistent(b_complain - c_complain))
 
 switched_to_complain = sorted(b_enforce & c_complain)
 switched_to_enforce = sorted(b_complain & c_enforce)
@@ -382,7 +394,7 @@ changed = (added_enforce or removed_enforce or added_complain or removed_complai
            or switched_to_complain or switched_to_enforce)
 
 print('CHANGED' if changed else 'OK')
-print(f'{len(b_enforce)}|{len(c_enforce)}|{len(b_complain)}|{len(c_complain)}')
+print(f'{len(persistent(b_enforce))}|{len(persistent(c_enforce))}|{len(persistent(b_complain))}|{len(persistent(c_complain))}')
 
 for p in added_enforce:
     print(f'+enforce|{p}')
