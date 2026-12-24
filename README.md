@@ -103,16 +103,17 @@ The exit code is 0 when all went well, 1 when something failed, 2 for a mistake 
 
 ## Undo
 
-Choose **Uninstall** for the same items, in the menu or as a command. Your original files come back from the copies made before the first change, and files you edited later stay yours.
+Choose **Uninstall** for the same items, in the menu or as a command. Every item keeps a record of what it changed, and uninstall takes back exactly that: your original files return, new packages and files go, and what was on the machine before stays.
 
-These stay on purpose: your `~/.zshrc` and `~/.gitconfig`, Docker's data in `/var/lib/docker`, and a Neovim configuration that is not LazyVim.
+These stay on purpose: Docker's data in `/var/lib/docker`, a Neovim configuration that is not LazyVim, and your own edits. A `~/.zshrc` or `~/.gitconfig` that you changed stays in place, other files that you changed are kept next to the old place as `.bak-<date>`.
 
 ## It takes care not to break things
 
 - Running it again is safe: what is already installed is skipped.
 - An existing `~/.zshrc` is not overwritten, and an existing `~/.config/nvim` is copied first.
 - SSH hardening goes into its own file, `/etc/ssh/sshd_config.d/00-kickstart.conf`. Your port and `AllowUsers` stay, and it takes itself back when `sshd` does not accept the result.
-- The Slack address is kept in a file that only root can read.
+- A program it downloads is checked before it is installed: by a checksum, or by the signature of the package repository. Source code comes from GitHub over https, and fzf and nvm at the tag of a release.
+- The Slack address is kept in a file that only root can read, and it has to be `https`.
 - `Ctrl+C` stops the running script too, and a summary says what was done.
 - Every run leaves a log in `~/.local/state/kickstart/logs`, and `./kickstart status` shows the last run of each item.
 
