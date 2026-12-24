@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/sudo"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/sudo"
 	"golang.org/x/term"
 )
 

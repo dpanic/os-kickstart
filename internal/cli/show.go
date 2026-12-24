@@ -7,10 +7,10 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/engine"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
 )
 
 func printJSON(w io.Writer, v any) error {

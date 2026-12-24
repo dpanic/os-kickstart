@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/dpanic/os-kickstart/internal/detect"
-	"github.com/dpanic/os-kickstart/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
 )
 
 func key(s string) tea.KeyMsg {

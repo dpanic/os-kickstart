@@ -12,12 +12,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/detect"
-	kickembed "github.com/dpanic/os-kickstart/internal/embed"
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/record"
-	"github.com/dpanic/os-kickstart/internal/runner"
-	"github.com/dpanic/os-kickstart/internal/sudo"
+	"github.com/dpanic/os-kickstart/v2/internal/detect"
+	kickembed "github.com/dpanic/os-kickstart/v2/internal/embed"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/runner"
+	"github.com/dpanic/os-kickstart/v2/internal/sudo"
 )
 
 // Mode is what to do with the items.

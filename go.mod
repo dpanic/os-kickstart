@@ -1,4 +1,4 @@
-module github.com/dpanic/os-kickstart
+module github.com/dpanic/os-kickstart/v2
 
 go 1.26.12
 

@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dpanic/os-kickstart/internal/engine"
+	"github.com/dpanic/os-kickstart/v2/internal/engine"
 )
 
 var commentRe = regexp.MustCompile(`(^|\s)#.*`)

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dpanic/os-kickstart/internal/modules"
-	"github.com/dpanic/os-kickstart/internal/modules/modulestest"
-	"github.com/dpanic/os-kickstart/internal/record"
+	"github.com/dpanic/os-kickstart/v2/internal/modules"
+	"github.com/dpanic/os-kickstart/v2/internal/modules/modulestest"
+	"github.com/dpanic/os-kickstart/v2/internal/record"
 )
 
 // machine is a place where fake scripts run: they leave marks in $M, and tmp is where they are unpacked.
