@@ -50,7 +50,7 @@ Pick what you want, choose Install, Update or Uninstall, and look over the list 
 | Go | `go` | The latest version from go.dev |
 | Neovim + LazyVim | `neovim` | An editor set up like an IDE, with ripgrep, fd and lazygit |
 | Visual Studio Code | `dev-vscode` | The code editor, from the Microsoft repository |
-| Cursor | `dev-cursor` | A code editor with an AI assistant, from the Cursor repository; it now calls itself Grok Build |
+| Cursor | `dev-cursor` | A code editor with an AI assistant, from the Cursor repository; on macOS it is now called Grok Build |
 | GitHub CLI | `dev-gh` | GitHub in the terminal, from the GitHub repository |
 | Claude Code | `dev-claude-code` | An AI assistant for code in the terminal, from the Anthropic repository |
 | Google Chrome | `browser-chrome` | The browser, from Google *(Linux)* |

@@ -25,7 +25,7 @@
     "component": "cursor",
     "label": "Cursor",
     "description": "code editor with AI",
-    "readme": "A code editor with an AI assistant, from the Cursor repository; it now calls itself Grok Build",
+    "readme": "A code editor with an AI assistant, from the Cursor repository; on macOS it is now called Grok Build",
     "category": "installation",
     "subsection": "Dev Tools",
     "os": "all",
