@@ -13,7 +13,7 @@ STUB
 }
 
 echo "--- install, again, uninstall"
-ok module $G; has "checksum ok"; /usr/local/go/bin/go version; ls /usr/local | grep kickstart && fail "leftovers"
+ok module $G; has "checksum ok"; /usr/local/go/bin/go version; compgen -G "/usr/local/*kickstart*" && fail "leftovers"
 ok module $G; has "already installed (/usr/local/go/bin/go)"
 
 echo "--- a wrong checksum, a build for another machine and no answer leave the present Go alone"
@@ -21,7 +21,7 @@ echo mine >/usr/local/go/mark
 bad_sums; ko module $G --update; has "Not installed"; [[ -f /usr/local/go/mark ]] || fail "go was replaced"
 printf '#!/bin/bash\nexit 22\n' >/usr/local/bin/curl; ko module $G --update; has "could not determine latest version of Go"; rm /usr/local/bin/curl
 arm; ko module $G --update; has "linux-arm64.tar.gz"; has "Nothing was changed"; [[ -f /usr/local/go/mark ]] || fail "go was replaced"; rm /usr/local/bin/uname
-ls /usr/local | grep kickstart && fail "leftovers"
+compgen -G "/usr/local/*kickstart*" && fail "leftovers"
 ok module $G --update; [[ ! -f /usr/local/go/mark ]] || fail "not updated"
 ok module $G --uninstall; [[ ! -e /usr/local/go ]] || fail "go left"
 

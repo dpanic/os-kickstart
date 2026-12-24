@@ -20,6 +20,6 @@ ko module $B brave --uninstall; has "apt could not remove brave-browser"; rm /us
 
 ok module $B --uninstall; hash -r
 for c in google-chrome brave-browser signal-desktop; do command -v $c && fail "$c left"; done
-ls /etc/apt/sources.list.d /usr/share/keyrings | grep -iE 'brave|signal' && fail "repository files left"
+for f in /etc/apt/sources.list.d/*{brave,signal}* /usr/share/keyrings/*{brave,signal}*; do [[ ! -e $f ]] || fail "$f left"; done
 ok module $B --uninstall; hash -r
 echo "all good"

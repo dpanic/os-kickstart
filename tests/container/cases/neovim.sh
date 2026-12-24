@@ -14,7 +14,7 @@ as_dev 'echo own >~/.config/nvim/lua/own.lua; mkdir -p ~/.local/share/nvim; echo
 ok module $N --uninstall; [[ "$(cat $H/.config/nvim/init.vim)" == mine ]] || fail "the earlier config is not back"
 ls $H/.config/nvim.bak-*/lua/own.lua $H/.local/share/nvim.bak-*/d >/dev/null || fail "the user's files are gone"
 for f in rg fdfind /usr/bin/nvim; do command -v $f >/dev/null || fail "$f was removed"; done
-hash -r; [[ ! -e /usr/local/bin/nvim && ! -e /usr/local/bin/lazygit ]] || fail "binaries left"; ls /opt | grep nvim && fail "/opt left"
+hash -r; [[ ! -e /usr/local/bin/nvim && ! -e /usr/local/bin/lazygit ]] || fail "binaries left"; compgen -G "/opt/nvim*" && fail "/opt left"
 ok module $N --uninstall; has "is not LazyVim"; [[ -f $H/.config/nvim/init.vim ]] || fail "the user's config moved"
 
 echo "--- no answer from GitHub is said; the config stays"
