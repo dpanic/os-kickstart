@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs test cases for the module scripts, each in its own throwaway Ubuntu container.
+#
+#   tests/container/run.sh 26.04            every case, JOBS at a time (4 by default)
+#   tests/container/run.sh 24.04 ncdu sshd  the named ones
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+version="${1:?usage: run.sh <24.04|26.04> [case...]}"
+shift
+if [[ $# -eq 0 ]]; then
+    for f in "$here"/cases/*.sh; do set -- "$@" "$(basename "$f" .sh)"; done
+fi
+
+docker build -q --build-arg "VERSION=$version" -t "ks-test:$version" "$here" >/dev/null
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+
+run_case() {
+    local name="$1"
+    if docker run --rm --name "ks-test-${version//./}-$name-$$" --memory 3g --cpus 2 --pids-limit 2000 \
+        -v "$repo:/src:ro" "ks-test:$version" bash "/src/tests/container/cases/$name.sh" >"$out/$name.log" 2>&1; then
+        echo "ok    $version $name"
+    else
+        touch "$out/$name.failed"
+        echo "FAIL  $version $name"
+    fi
+}
+
+for name in "$@"; do
+    while [[ "$(jobs -rp | wc -l)" -ge "${JOBS:-4}" ]]; do wait -n; done
+    run_case "$name" &
+done
+wait
+
+failed=0
+for name in "$@"; do
+    [[ -e "$out/$name.failed" ]] || continue
+    failed=1
+    echo "--- $name"
+    cat "$out/$name.log"
+done
+exit "$failed"
