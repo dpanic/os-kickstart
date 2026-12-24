@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034  # used by the scripts that source this file
 # Shared helpers for all kickstart scripts
 # Source from a module script: source "$REPO_DIR/lib.sh"
 
